@@ -1,0 +1,32 @@
+{
+  "name": "agent-workbench",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format": "vp fmt",
+    "lint": "vp lint",
+    "typecheck": "vp check --no-fmt --no-lint",
+    "check": "vp check",
+    "test": "vp test run",
+    "prepare": "vp hooks enable"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "7.1.0-beta",
+    "vite-plus": "1.8.0"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.23.0",
+      "onFail": "download"
+    },
+    "runtime": {
+      "name": "node",
+      "version": "24.22.3",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.23.0"
+}

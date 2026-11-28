@@ -1,58 +1,54 @@
-# Core 文档
+# 核心规则索引
 
-Core 定义跨 Runtime 通用的工作流规则。每条规则只在一个权威文件中维护，其他文档通过引用使用：
+每项规则只在负责它的文件中维护，其他文档引用该文件。
 
-| 文件 | 负责范围 |
-|---|---|
-| `workflow.md` | Main 职责、任务启动与续接、阶段流程、Session 复用和按需加载规则 |
-| `task-classification.md` | L0/L1/L2 分级、任务类型、流程选择、收尾快速通道与 Plan 条件 |
-| `model-routing.md` | Main / 子 Agent 模型偏好、Thinking、运行时核验、跨家族约束和成本闸门 |
-| `permissions.md` | 角色权限、决策分工、目录级写入边界、记忆授权、外部操作约束、凭据和并行 |
-| `task-contract.md` | 独立任务单（Contract）、内嵌角色约束、路径边界、任务产物和完成状态 |
-| `acceptance.md` | Handoff、测试与状态覆盖、Git 证据、跨家族 Review、局部视觉验收、Gate、最终报告和预算 |
-| `templates/` | `overview.md`、`decisions.md`、`handoff.md` 模板 |
-| `project-memory.md` | 跨任务项目记忆的边界、预算、默认跳过与维护规则 |
-| `references/code-retrieval.md` | 代码检索工具选择与全仓引用排查 |
-| `references/developer-review.md` | Developer Review 触发条件、审阅包与快速反馈通道 |
-| `references/recovery.md` | 超时、部分执行、工具和模型异常恢复 |
+| 文件                             | 负责什么                                     |
+| -------------------------------- | -------------------------------------------- |
+| `workflow.md`                    | 主会话职责、新任务、继续任务、分派与等待     |
+| `task-classification.md`         | L0/L1/L2 分级、开发者确认条件与方案要求      |
+| `model-routing.md`               | 模型偏好、响应模型核实、独立审查与费用限制   |
+| `permissions.md`                 | 角色权限、允许路径、用户改动、凭据和外部操作 |
+| `task-contract.md`               | 发给子代理的完整任务单与报告要求             |
+| `acceptance.md`                  | 检查、分级审查、开发者确认与交付             |
+| `templates/`                     | 总览、决策和实现说明模板                     |
+| `project-memory.md`              | 本地项目记忆的范围、容量和维护规则           |
+| `references/code-retrieval.md`   | 按文件和符号查找代码                         |
+| `references/developer-review.md` | 开发者确认材料和反馈处理                     |
+| `references/recovery.md`         | 超时、中断、取消和工具异常处理               |
 
-修改规则时先改权威文件，再检查入口、模板和引用。Runtime 的 Skill 调用语法和 Herdr 调度维护在 `runtimes/README.md`；Core 只使用逻辑 Skill 名称。
+修改规则后检查入口、模板及相关测试。工具启动和技能调用见 `runtimes/README.md`。
 
-项目记忆仅保存在目标项目本地 `<Project Root>/.agents/workflow/memory/project-memory.md`，默认不提交；采用 Workflow 时由 Main 默认维护，常规无增量任务直接跳过（见 `project-memory.md`）。
+项目记忆只保存在目标项目本地，默认不提交，也不向外部系统写入或发布。主会话按project-memory.md维护，常规无新增经验的任务直接跳过，不把记忆变成过程报告。
 
 ## 术语
 
-每个概念只用一个名字。左列术语在中文正文中保留英文原词；其他概念使用中文。
+正文优先写自然中文。首次出现时可注明英文标识，方便与命令、字段或日志对照。不要为了术语统一而禁止准确的中文。
 
-| 术语 | 含义 | 已停用的别名 |
-|---|---|---|
-| Main | 当前会话中承担规划、决策、调度和验收的 Agent | Main Agent、主控、Orchestrator |
-| Task Contract（简称 Contract） | Main 派发给子 Agent 的独立完整任务单（自带目标、边界与规则） | 契约、任务契约 |
-| 契约 | 仅指 API、数据结构、事件、数据库等接口契约 | — |
-| Handoff | Implementer 交付的实现说明 `handoff.md` | 交接、实现交接 |
-| Review / Reviewer | 独立代码与方案检查及其执行者 | 审查 |
-| Finding | Review 发现的单个问题 | — |
-| Gate | 进入 Developer Review / Acceptance 前的放行检查 | 门禁 |
-| Developer Review | 开发者对实现和技术取舍的人工确认 | 开发者审查、人工审阅 |
-| 审阅包 | 提供给 Developer Review 的材料入口 | 开发者审阅包 |
-| Product / Domain Approval | 对业务规则和用户可见行为的批准 | 业务批准 |
-| Verdict | 任务或报告的结论状态 | — |
-| Session | 一个 Agent 运行实例及其记录 | 会话（指 Agent 运行实例时） |
-| Thinking | 模型推理强度设置；字面变量如 `PI_REASONING_LEVEL` 除外 | 档位、推理档位、Reasoning Level |
-| Fallback | 首选模型或能力不可用时的替代选择 | 回退 |
-| Workspace Baseline、Task Root、Output Language | 见 `task-contract.md`、`workflow.md` | — |
-
-阶段名 Intake、Research、Clarify、Plan、Implement、Test、Review、Gate、Acceptance 作为术语保留英文；「验收」指 Main 对交付的核验动作。
+| 标识                           | 正文含义                                                  |
+| ------------------------------ | --------------------------------------------------------- |
+| Main                           | 主会话，负责规划、分派、核对结果和与用户沟通              |
+| Implementer                    | 实施者，修改允许路径内的代码并自测                        |
+| Review / Reviewer              | 独立审查与独立审查者；Main 审查不冒充独立审查             |
+| Developer Review               | 开发者确认，核对关键实现与维护风险                        |
+| Contract                       | 任务单，自带目标、限制、检查和产物要求                    |
+| Handoff                        | 实现说明，文件名保持 `handoff.md`                         |
+| Gate                           | 交付前核验，核对程序记录的当前证据，不代替用户批准          |
+| Finding / Verdict              | 发现的问题与结论                                          |
+| Session                        | 会话及其运行记录                                          |
+| Thinking                       | 请求的推理设置，不自动等于供应商实际执行强度              |
+| Fallback                       | 首选模型或能力不可用时的合规替代，不绕过授权与独立性要求  |
+| 契约                           | API、数据结构、事件和数据库等接口约定；不是给代理的任务单 |
+| Output Language                | 回复、任务报告与外部草稿使用的语言，按用户目标确定        |
+| Task Root / Workspace Baseline | 任务目录与开始修改前保存的工作区基线                      |
+| Product / Domain Approval      | 对业务规则和用户可见行为的批准                            |
+| 本地操作者                     | 在终端运行诊断或恢复命令的人；不同于模型和 Main             |
+| 任务初始快照                   | 确认任务范围时保存的工作区内容，不一定等于任务开始时记录的 base commit    |
+| 本轮写入权限                   | `task.writer` 绑定轮次和会话的写入资格，不是分布式租约      |
 
 ## 文档语言
 
-仓库文档以简体中文撰写，不使用繁体字。英文只用于：
+仓库文档使用简体中文。保留产品名、命令、API、路径、环境变量、字段名和状态值。例如，正文写「独立审查通过」，报告字段仍可写 `Review Verdict: pass`。 表头和列表标签使用中文；中文叙述引号统一用「」。
 
-1. 产品与工具名：Claude Code、Pi、Herdr。
-2. 字面标识符：路径、命令、环境变量、Contract 字段名、状态枚举值。
-3. 常见英文技术词：Diff、Commit、Session、Skill、Token。
-4. 上方术语表中的术语与阶段名。
+正文说明谁做、何时继续、怎样完成、失败后怎么办。阶段标识如 `Implement`、`Review`、`Acceptance` 只在需要对应协议时使用。任务产物语言按 `workflow.md` §2 确定。
 
-表头、列表标签和模板字段名使用中文；字段名本身是术语或 Contract 字段时保留原词。引号统一使用「」。
-
-例外：`skills/` 下的 Skill 正文、参考文档、文件头 `description` 与 `UPSTREAM.md` 模板，以及 Runtime 入口的 `description` 使用英文，便于跨仓库复用和触发匹配。本约定只约束仓库自身文档；任务产物语言遵循 `workflow.md` §2 的 Output Language。
+`skills/` 下的技能正文、参考文档、`description` 和 `UPSTREAM.md` 模板，以及运行入口的 `description` 可保留英文，便于跨仓库复用与触发匹配。

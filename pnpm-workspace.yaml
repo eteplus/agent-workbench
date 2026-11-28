@@ -1,0 +1,7 @@
+packages:
+  - 'packages/*'
+runtimeOnFail: ignore
+pmOnFail: ignore
+allowBuilds:
+  '@google/genai': false
+  protobufjs: false

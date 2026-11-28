@@ -1,138 +1,117 @@
-# 测试、Review、Gate 与验收
+# 检查、审查与用户验收
 
-本文件定义 Handoff、测试与状态覆盖、Git 证据、独立跨家族 Review、局部视觉验收、Gate（含收尾快速通道）、Main 验收和阶段预算。
+本文件说明实施完成后谁检查、哪些证据有效、何时等待用户，以及失败后怎样继续。新任务以 `task.json` 为状态来源，`overview.md` 只提供摘要和报告导航。
 
-## 1. Handoff
+## 1. 实现说明
 
-L2 代码实现由 Herdr → Pi Implementer 按 Contract 独立完成：
+交付文件修改由实施者按任务单完成：
 
-- 修改源码、测试、文档和报告**必须使用 Runtime 的 `edit` / `write` 工具，严禁使用 `python3`、`node -e`、`sed -i` 脚本改写文件**。
-- 先编写或更新针对性单测验证预期行为；缺陷能低成本复现时，先保留未修复时失败的记录，再修复至通过。无法这样验证时，说明原因和替代证据，不补写并未执行的失败记录。全部源码修改完成后运行项目检查并写入 `handoff.md`（结构见 `core/templates/handoff.template.md`）。
-- Main 阅读 `handoff.md` 顶部状态、Walkthrough 及 `git diff --stat` 后安排独立 Review。
+- 源码、测试、文档和报告使用运行环境的 `edit` / `write` 工具。严禁用 `python3`、`node -e`、`sed -i` 脚本改写文件。受限注释工具的例外见 `core/task-contract.md` §4。
+- 先更新针对性测试；缺陷能低成本复现时，保留修复前失败、修复后通过的记录。无法先失败时说明原因，不补写未执行的记录。
+- 完成全部修改后运行项目要求的检查，写本轮指定报告，结构见 `core/templates/handoff.template.md`，再调用 `workflow_finish`。程序会自动保存允许范围内相对任务基线的本次改动记录，无需手工填写变更清单；不要为了无关目的触碰范围内外文件。
+- 主会话先读报告状态、实现说明和文件统计，再根据实际差异选择 Main 审查或独立审查，不仅凭完成通知验收。Main 审查只适用于低风险 L0/L1，并在批准界面明确标记为非独立审查。
 
 ## 2. 测试、状态覆盖与工作区证据
 
-- **先改后测**：每项检查必须覆盖被验收的版本；Main 核对对应文件的最后修改和日志中的版本、时间。检查后又修改了相关源码或测试，必须重跑受影响检查；未受影响的旧日志可按下条说明复用，不能称全部日志都晚于最后编辑。
-- **复用同版本日志**：Implementer 已在最新代码上运行并通过的基础检查与集成检查（如 `pnpm verify`、隔离集成测试），只要日志与退出码完整真实，Main 与 Reviewer 直接核验并复用日志；独立 Tester 仅在存在 Implementer 未覆盖的独立环境或端到端场景时派发。
-- 后续局部改动未触及已验证模块时，只运行受影响的增量检查并说明复用依据。
+- **先改后测**：检查必须覆盖被验收的实际版本。检查后又改了相关源码或测试，重跑受影响检查。
+- 实施者已经在同一版本运行的基础检查和集成检查，可以由主会话和审查者核验原始日志后复用，不必换人重复运行。独立测试者只补尚未覆盖的环境或端到端场景。
+- 后续改动没有影响已验证模块时，运行增量检查并说明旧日志仍适用的依据，不能把它们说成最后修改后的全量检查。
+- Pi的固定检查由task.json中的checks配置，可省略或留{}。未配置时明确标记“未配置固定检查（已跳过自动检查）”，不能编造通过记录；Main 审查或独立审查、当前版本用户批准和遗留检查锁限制仍保留。这不豁免任务明确要求的验证，未运行的项目须在报告中说明。
 
 ### 状态与生命周期覆盖
 
-功能涉及异步数据流（如 SSE / WebSocket）、订阅、缓存、可恢复状态或多处共用的联动状态时，方案与回归测试须覆盖完整状态生命周期：
+涉及异步数据、订阅、缓存或共享状态时，覆盖初始状态、运行中替换、正常完成、失败与取消、刷新重连、切换任务后的旧值隔离。新增数据使用项目已有构造器和业务约束，不用类型强转构造生产中不可能出现的状态。
 
-- **关键状态转换**：初始空态、运行中增量/替换、正常终态、失败/中止异常终态、页面刷新或重连恢复，以及切换上下文时的旧值隔离。
-- **测试数据符合业务约束**：新增测试复用项目带类型约束的测试数据或真实构造器，确保输入符合生产代码的业务约束，避免用类型强转拼凑出真实运行中不可能出现的假数据。
+### 固定检查入口
 
-### 共享检查入口
+项目在配置里登记的固定检查通过 `workflow_check` 或运行环境提供的命令行入口执行（具体命令见 `runtimes/pi/adapter.md`），并在独立进程组中运行、写入完整日志和前后版本指纹。
 
-所有作为验收依据的检查命令统一通过 [run-check.sh](../scripts/run-check.sh) 执行（预先确保日志父目录存在）：
-
-```bash
-bash "$AGENT_WORKBENCH_ROOT/scripts/run-check.sh" /absolute/task/subtasks/implement/evidence/verify.log pnpm verify
-```
-
-- 命令需带环境变量时写成 `env VAR=x <命令>`，否则会被当作命令名。
-- 将其作为单次工具调用的最后一条命令（后面不接管道或附加命令），使工具退出码等于真实 `check_exit`。多条关联命令需记入同一份日志时，用 `bash -c 'cmd1 && cmd2'` 作为单个命令传给 `run-check.sh`，不要把 `&&` 写在 `run-check.sh` 之外。
-- **严禁并发运行检查**：测试与验证命令必须串行作为独立工具调用执行，禁止在批量脚本（如 `Promise.all`）中并发跑多条检查或与其他重任务并行，避免 CPU 争抢导致单测超时返工。
-- 预期失败测试（`red`）保留非零退出码并在报告中标明 `EXPECTED FAIL`。后台长任务必须在原上下文 `wait` 拿到最终退出码后才算验证完成，仅拿到启动 PID 标为 `NOT VERIFIED`。
-- `run-check.sh` 自动记录命令、目录、完整 HEAD、检查前后代码树指纹、起止时间（Asia/Shanghai，UTC+8）及退出码；非 Git 目录的版本标为 `N/A`。日志放在任务产物目录并按约定忽略，避免日志本身改变指纹。前后指纹不一致时先查明原因，不能直接当作同版本检查通过。
-- 报告对照预期与实际执行的模块、用例或数量；测试工具未按过滤参数缩小范围时明确提示。脚本不能理解所有测试工具的输出，范围由执行者核对，不将整包测试写成定向测试。
+- 脚本记录目录、命令、起止时间（Asia/Shanghai，UTC+8）、完整 HEAD、检查前后内容指纹和退出码。坏 Git 或读取失败使证据无效，即使命令成功也返回2；真正非Git目录才记 `N/A`。
+- `check_worktree` / `check_worktree_after` 相对HEAD计算，不能直接与相对任务基线的 `Reviewed Tree` 比较。日志自身被排除；检查前后版本变化须先查明原因。
+- 需要环境变量时传 `env VAR=x <命令>`。让包装器成为单次工具调用的最后一条命令，不在外面附加管道或命令掩盖失败。关联检查可作为一个 `bash -c 'cmd1 && cmd2'` 参数传入。
+- **严禁并发运行检查**：串行执行，不用 `Promise.all` 等批量并发脚本，也不与其他重任务争抢资源。
+- 预期失败测试标明 `EXPECTED FAIL` 并保留非零退出码。后台任务必须取得最终退出码，只有启动PID记 `NOT VERIFIED`。
+- 报告写准确命令、退出码、覆盖版本及预期和实际测试范围。过滤参数未生效时如实说明，不能把整包测试称为定向测试。
 
 ### Git 证据
 
-- **干净基线（默认）**：初始工作区干净（或既有脏文件已列入 `Excluded Paths` 保持未动）时，直接以 `Base Commit`、`git status --porcelain -uall`、`git diff <Base Commit>`、新增未跟踪源文件本身及先改后测日志作为验收依据。
-- **重叠脏路径 / 并发写入保护（按需）**：仅当获授权修改任务前已脏的重叠文件，或存在多方并发修改风险时，使用 [evidence-snapshot.sh](../scripts/evidence-snapshot.sh) 保存基线与未跟踪文件副本（含完整源文本以便逐行 `diff -u`）：
+- 创建任务时自动记录完整 `Base Commit`、分支与暂存区摘要，并把范围内当前文件内容保存为只读基线（`evidence/baseline/`）。已有暂存区不动。
+- 后续使用 `workflow_diff` 对比当前工作区与初始基线，排除任务前已有修改；需要看任务开始前的原始内容时使用 `workflow_initial_read`。
 
-```bash
-bash "$AGENT_WORKBENCH_ROOT/scripts/evidence-snapshot.sh" <base> /absolute/task/workspace-baseline [-- <paths>...]
-bash "$AGENT_WORKBENCH_ROOT/scripts/evidence-snapshot.sh" --verify /absolute/task/workspace-baseline
-```
+## 3. 审查
 
-## 3. 独立跨家族 Review
+L2代码默认进行一轮独立审查。独立审查者与实施者的独立会话与实际响应模型要求（以及可选跨家族策略）见 `core/model-routing.md` §4。低风险 L0/L1 差异可由 Main 审查；Main 审查必须先由 Main 会话调用 `workflow_diff` 核对当前差异，记录结论、理由和低风险依据，并在批准界面明确标记为非独立审查。
 
-所有 L2 代码变更默认执行 **1 轮跨模型家族 Primary Review**（Reviewer 模型家族与 Implementer 不同，见 `core/model-routing.md` §4）：
-
-- **输入与方式**：Reviewer 以工作区当前源码与 `Base Commit` 的完整 `git diff`、本次新增未跟踪文件的全文 `read`、原始需求与已确认决策，以及 Implementer 的测试日志为主进行审查（仅在跨文件调用方不明时定点补查 `codegraph`）；保持只读，输出 `review.md`（结论取 `APPROVED` / `CONCERNS` / `CHANGES REQUESTED`，仅存在 P0/P1 时用 `CHANGES REQUESTED`）。Reviewer 不写代码树指纹；Review 完成且 Implementer 已停止后，由 Main 在仓库根运行 `bash "$AGENT_WORKBENCH_ROOT/scripts/gate.sh" tree <Base Commit>`，写入 `overview.md` 的 `Reviewed Tree: <hash>`（Review 覆盖的代码树指纹，按文件内容计算，提交前后不变）。
-- **审查重点**：需求与上级需求文档一致性（含配套 ADR / `GLOSSARY.md` / 文档同步要求）、状态生命周期与异常边界、数据/接口契约安全，以及**新增测试数据是否符合业务约束、关键断言是否有效**。
-- **Finding 分级**（格式：`ID | Severity | File:Line | Issue | Evidence | Suggested Fix`）：
-  - **P0**：核心功能失效、崩溃，或严重的数据损坏、安全、权限、契约破坏。
-  - **P1**：明确行为缺陷、需求遗漏，或关键测试无效以致掩盖实质风险。
-  - **P2**：局部代码风格、不阻塞交付的无障碍改进或防御性增强建议——记录到最终报告 `Unresolved`，逐项决定后续处理、接受风险或不处理，说明理由和已确认的负责人（未确定时写待确认，不擅自指派），不进入自动修复循环，Main 也不得在 Review 之后顺手修改生产代码（但若某条 P2 指向本任务需求明确要求的文档/ADR 交付缺口，Main 须在本任务提交前补齐或请用户明确决定拆单，不得擅自搁置后直接报 `PASS`）。
-- **争议裁决**：对 Reviewer 提出的争议项，Main 直接结合当前源码、Diff 与测试证据裁决，驳回 P0/P1 或对规格措辞的不同理解须在 `decisions.md` 记一行（Finding / 决定 / 证据）；涉及业务语义未定义的交用户 Clarify。仅当涉及高危安全、资金或不可逆迁移且单轮 Review 仍无法确认风险时，Main 可按需增派一次另一跨家族模型做定向复核。
+- 审查者只读文件，优先通过 `workflow_diff` 查看相对任务基线的本次改动补丁、新增未跟踪文件全文、需求、已确认决定和测试日志，调用方不清楚时再定点补查。若审查期间允许范围内的改动文件又发生修改或出现新增变动，审查只能用 `status: blocked`、`verdict: human` 登记受阻，并交 Main 恢复；允许范围外文件在共享工作区中的改动不影响审查结论。
+- 重点检查需求与配套文档是否齐全、状态生命周期和异常分支、接口与数据安全，以及新增测试数据和断言是否有效。
+- 独立审查报告列出 `ID | Severity | File:Line | Issue | Evidence | Suggested Fix`。人类可读结论为 `APPROVED / CONCERNS / CHANGES REQUESTED`，仅存在 P0/P1 时用 `CHANGES REQUESTED`。`workflow_finish` 只允许独立审查角色填写 `pass / rework / fail / human`，不能由主会话代写独立审查结论；Main 审查不写独立审查报告，只在任务记录中保存结构化结论、理由和低风险依据。
+- P0为核心功能失效、崩溃或严重数据、安全、权限和契约破坏；P1为明确行为缺陷、需求遗漏，或掩盖实质风险的无效测试。任何级别都须给出实际证据，不以历史报告代替现场核对。
+- P2为不阻塞交付的局部风格、无障碍或防御性建议。逐项说明后续处理、接受风险或不处理的理由，未确定负责人时写待确认。不自动循环修复，也不由主会话顺手修改生产代码。本任务明确要求的交付缺口须补齐或由用户决定延期。
+- 独立审查的 `workflow_finish` 将报告、Run ID和受审版本写入执行记录；Main 审查记录绑定实施 Run ID、Main 会话和受审版本。摘要仅提供报告入口，不参与是否通过核验的判断。
+- 有争议时，主会话用源码和测试证据提出意见，由审查者重新确认或用户明确决定，不能覆盖审查结论。实质决定写入 `decisions.md`。高危安全、资金或不可逆迁移仍不确定时，才加一次定向复核。
 
 ## 4. 视觉验收与局部重截
 
-`Visual Implementation` 任务的实际执行者必须加载 `skills/ui-impl/SKILL.md`（REQUIRED）：
+`Visual Implementation` 的执行者必须加载 `skills/ui-impl/SKILL.md`：
 
-- 在真实浏览器中渲染目标页面，保存截图并**由具备视觉能力的模型实际读取截图完成比对**（未读图时视觉状态标为 `NOT VERIFIED`）。
-- 使用模拟网络响应或静态测试数据渲染的截图须如实标明来源，与真实后端/流式链路证据区分记录。
-- **局部重截原则**：在修复轮次或 Developer Review 微调时，仅重新截取受本次改动影响的页面/组件状态截图，其余未受影响状态复用已有同条件截图并注明范围。
+- 用真实浏览器渲染并保存截图，由具备视觉能力的模型实际读取比对，没读图记 `NOT VERIFIED`。
+- 模拟网络或静态数据必须注明，不冒充真实后端接口。
+- 返修或开发者确认后的微调，只重截受影响状态；其他截图说明复用依据。
 
-## 5. Gate 与修复
+## 5. 交付前核验与返修
 
-测试与 Primary Review 完成后进入 Gate。
+### 低风险收尾修改流程（每任务限用1次）
 
-### 收尾快速通道（唯一定义，每任务限用 1 次）
+只改文档、ADR、`GLOSSARY.md`、普通注释、无语义变化的格式或用户可见文案时，允许走 1 次快速通道：
 
-当 Gate 唯一待处理项或 Developer Review / 提交前后纯格式化（如 format / lint fix，且核对 `git diff` 无逻辑变化）**只改文档、ADR、`GLOSSARY.md`、注释、格式排版与用户可见文案字符串**（不含源码文件中的条件、表达式和属性；报告事实笔误同理）时，允许走 1 次快速通道：
+1. 交原实施者修改；主会话不直接修改交付文件。
+2. 停止修改后串行检查。纯文档或纯格式改动可只运行实际被改写文件所属包/模块的单测或 `lint` 检查，说明为何旧全量日志仍适用；视觉变动按 §4 验证。
+3. 核对完整差异，并按增量自身风险由 Main 或原独立审查者定向确认，以新审查记录绑定当前版本。已有批准只对原版本有效，不能覆盖新的审查结论。
+4. 生产逻辑、配置、Schema、迁移或测试变动（含条件分支、状态流转、计算公式、权限校验、接口/数据契约）不走快速通道。第二次修改仍交实施者处理；审查路径按增量风险重新选择。
 
-1. Main 直接用 `edit` / `write` 完成修改（或向仍在运行的原 Implementer Session 发简短指令修改）。
-2. 停止修改后通过 `run-check.sh` 串行运行受影响检查（视觉任务按 §4 仅重截受影响状态并读图确认）：提交前后仅纯格式化改写（`git diff` 核对无逻辑、类型或文案语义变化）或纯文档微调时，**只运行实际被改写文件所属包/模块的单测或 `lint` 检查**并说明复用提交前全量/跨包校验的依据，不盲目重跑耗时数分钟的跨包全量检查（既缩短收尾耗时，也避免超出 5 分钟 Prompt Cache 有效期）。
-3. Main 核对完整 `git diff` 确认无顺带逻辑改动后放行，免派独立 Reviewer 复审，并运行 `gate.sh tree <Base Commit>` 把结果写入 `overview.md` 的 `Fast Lane Tree:`。
-4. **逻辑与次数排除**：凡触及上述范围之外的生产代码、配置、Schema、迁移或测试文件（含条件分支、状态流转、计算公式、权限校验、接口/数据契约，不论行数多少），或已使用过 1 次快速通道后的再次修改，一律交由 Implementer 按下方定向修复与复审流程处理，不与注释或格式修改合并算作收尾微调。Main 确需接管时，先在 `overview.md` 记录无法继续委派的原因、接管范围和验证安排，仍须写 `handoff-fix-<n>.md`，由独立 Reviewer 产出 `review-fix-<n>.md`，再更新 `Reviewed Tree:`。用户在 Review 之后追加或推翻设计同样适用，已有 Review 对变更部分作废。
+### 实质缺陷定向修复
 
-### P0/P1 实质缺陷定向修复
+1. 需求未定义时先向用户确认，不计入缺陷修复轮次。
+2. 原实施者修复P0/P1或已决定处理的P2，保留修复前后验证。Pi 的 `workflow_rework` 核验当前有效 rework，再复用原实施会话建立新轮次；其他运行环境由操作者安排。原会话不可用时先说明；替代会话不能沿用或冒充原会话身份返修。
+3. 独立审查任务由原审查者检查增量差异，分别列出本轮发现和累计未解决项，沿用问题ID；Main 审查任务由 Main 重新核对当前差异并记录新结论。每次实施与审查使用新Run ID或新审查记录，旧报告不算新结果。
+4. 返修次数默认上限为 2 次（`maxReworks: 2`）；达到上限后停止自动循环，交由你决定下一步。
 
-1. 属于需求/决策未定义的边界行为时，Main 先向用户 Clarify 并记入 `decisions.md`，不计入缺陷修复轮次。
-2. 明确 P0/P1 代码缺陷（或已决定修复的涉及生产逻辑/测试的 P2）：按 `core/workflow.md` §5 优先复用原 Implementer Session；原执行者不可用时另派 Implementer。按 §1 保留修复前后验证记录，停止修改后运行针对性单测与必要检查，写入简短 `handoff-fix-<n>.md`。
-3. 复用原 Reviewer Session 对本轮增量改动做定向复核，确认原 P0/P1 已关闭且无新回归；报告分别列出「本轮发现」和「累计未解决项」，沿用原 Finding ID。定向复审未发现新问题，不代表历史 P2 已关闭。
-4. 实质缺陷修复最多 **2 轮**；第 2 轮后仍存在未解决 P0/P1 时停止循环，标记 `BLOCKED` 并报告用户。
+**通过核验条件**：
 
-**Gate 放行条件**：
-- `overview.md` 的 `Reviewed Tree`（或 `Fast Lane Tree`）等于当前代码树，各项必需检查覆盖当前受影响版本且 `check_exit=0`，P0/P1 Finding 清零。
-- 需求要求的配套文档/ADR 已齐备（或经用户明确同意延后），每条原始验收条件均有对应证据。
-- 证据中分别写明「真实观察」「受控验证（如本地造数据或模拟接口测出的结果）」「尚未验证」：没有出现问题不等于防护分支有效，未触发的分支须主动构造场景验证；没有改动前后的同条件对比数据时，不写「提升了多少」。必需项尚未验证时不能放行。
+- 本轮执行、报告和 Main 审查或独立审查记录有效，审查为 `pass`，受审版本等于当前内容。必需检查覆盖当前版本，`check_exit=0` 且 `check_evidence=valid`，P0/P1清零。
+- 原始验收条件逐项有证据，配套文档或ADR齐备，或用户已明确同意延期。
+- 区分实际观察、受控验证和尚未验证。必需分支未验证不能判定通过，没有同条件数据不能声称性能或费用改善。
 
-人工核对以上证据后，运行 `bash "$AGENT_WORKBENCH_ROOT/scripts/gate.sh" technical <Task Root>` 检查基线、审查报告和版本是否齐备；通过只输出 `gate_technical_ok`，不代表人工批准或外部交付完成。`gate.sh check <Task Root>` 保持最终检查用途，供回收脚本使用。脚本只校验已记录的部分字段，不能代替阅读测试、审查结论或批准原文。
+Pi 的 `workflow_finalize` 先按项目要求执行交付前技术与最终检查，并按 `policy.delivery`（默认 `local_only`，可选 `git_commit` / `git_push`）完成交付。需要用户批准时等待 `/workflow:approve`；范围外可见改动会在 `/workflow:approve` 确认界面明确列出。命令行核对方式见 `runtimes/pi/adapter.md`。若 `git_push` 本地提交成功但推送失败，本地提交完整保留，修复远端配置或 Git 认证后，再次调用 `workflow_finalize` 重新推送即可（不会重复提交）。
 
-## 6. Developer Review 衔接、Main 验收与最终报告
+## 6. 开发者确认、用户验收与最终报告
 
-- **严禁跳过 `REQUIRED` 的 Developer Review**：Gate 放行后，凡 `Developer Review: REQUIRED` 的任务（如涉及 UI 行为、共享契约、数据库迁移或 ADR 修订），Main **必须先停在 `Verdict: NEEDS DEVELOPER REVIEW`**，保留子 Agent Pane 并按 `core/references/developer-review.md` 呈现审阅摘要等待开发者明确批准；**未获批准前严禁调用 `cleanup-agents.sh` 或直接报 `Verdict: PASS`**；用户的批准须记入 `overview.md` 的 `Developer Review: REQUIRED — APPROVED`。
-- **最终验收与回收**：
-  1. 所有必需验收条件满足、Gate 放行且必要的 Developer Review 已获明确批准后，Main 同步更新 `overview.md` 最终状态（Verdict 与 `Models & Usage` 成本汇总以 `overview.md` 为准，Main 自身用量可用 `node "$AGENT_WORKBENCH_ROOT/scripts/session-progress.mjs" --self` 查询，聊天里的最终报告可精简）。
-  2. 用 `scripts/cleanup-agents.sh --task-root <Task Root> --prefix <prefix>` 回收子 Agent 与 Pane（若已知仍有命名或细节待用户确认，可暂缓回收以保留子 Agent 缓存）。该脚本会先运行 `gate.sh check`，若状态未终态、缺 `Models & Usage`、`decisions.md` 仍有 `PROPOSED`、`REQUIRED` 未批准或 Review 已过期，则退出码 `5` 且不回收。
-  3. 回收后输出最终报告。若后续用户提交后要求「完善/关闭议题」，先运行 `cleanup-agents.sh` 或 `gate.sh check` 确认 `gate_ok`（提交钩子触发纯格式化改写时先按 §5 快速通道刷新 `Fast Lane Tree`），再按项目议题规范一次完成勾选、评论、标签替换与关闭并回读核对：
+- **严禁跳过 `REQUIRED` 的开发者确认**：技术检查后先停在 `NEEDS DEVELOPER REVIEW`，按 `core/references/developer-review.md` 提交实现说明并保留子代理窗口。未批准前不回收、不报 `PASS`。
+- 用户的代码版本批准使用结构化 `code` 记录，task.json绑定当前审查、轮次、内容指纹、范围及原话或引用。开发者确认不是改一行Markdown；内容变化后的版本失效规则见 `runtimes/pi/adapter.md`。
+- `/workflow:usage` 生成有源文件摘要和截止位置的任务用量快照；最终报告引用快照，不手算费用或思考程度。
+- 检查、批准和用量齐备后，Pi的workflow_finalize设置ready并执行最终检查，通过才交付；缺当前版本批准时等待用户/workflow:approve，不代批。命令行核对入口见 `runtimes/pi/adapter.md`。项目议题的外部步骤必须另行取得精确授权，只要求本地差异时停在本地。
+- 确认 `gate_ok` 后，再按项目议题规范处理已获精确授权的外部步骤；只授权本地差异时停在本地，绝不默认提交、推送、建单或外发。
+- 最终检查还核验 `task.json` 中的 decisions，存在 `proposed` 或 `rejected`（未决）决定时不判定通过。`decisions.md` 用于解释选项与理由，不代替结构化决定状态；确认技术方案也不代替 `code` 或 `external` 批准。
+- 费用与状态以任务状态库为准，快照生成后的新调用未包含在内，可在会话结束后补最终统计，不能把估价称为账单。快照生成后的新调用未包含在内，可在会话结束后补最终统计，不能把估价称为账单。
+- Pi受限收尾只关闭本任务创建、且代理名、Pane与实际会话仍相符的子窗，绝不关闭Main或其他任务。命令行清理方式见 `runtimes/README.md`。成功交付须严格最终检查；blocked/failed/cancelled按停止记录执行独立终止检查，不要求失败先pass，也不能写成成功。
+- 标记取消或结束等待不等于编码代理已停止。回收前核对实际进程；缺证据时保留现场报告，不盲目关闭窗口。会话文件、任务数据库或基线损坏时，相关结果不能作为验收依据；但 `workflow_stop` 仍须能进入取消、失败或受阻终态，并记录证据不完整的原因。
 
-```text
-Verdict: PASS / BLOCKED / NEEDS USER DECISION / NEEDS DEVELOPER REVIEW
-
-- Check: <核心验收项> — <结果与关键证据路径>
-
-Models & Usage:
-- Main: <Runtime / Model / Thinking> (<tokens / cost>)
-- Subagents: <各角色实际 Model 与汇总 cost；未知注明原因>
-
-Visual / External: <关键截图路径、外部 Issue 更新状态，不适用填 N/A>
-Developer Review: <REQUIRED / RECOMMENDED / NOT REQUIRED> — <APPROVED / PENDING / N/A>
-Unresolved / Next: <保留的 P2 项、覆盖限制或后续建议；无则 None>
-```
+最终回复可简短，但必须说明结论、实际修改、验证版本与命令结果、审查方式与结论、用户待确认项、用量快照及未知部分、未解决问题和证据路径。`PASS`、`BLOCKED`、`NEEDS USER DECISION`、`NEEDS DEVELOPER REVIEW` 按事实选择。
 
 ## 7. 经验记录、异常复盘与阶段预算
 
-### 经验记录
-
-Acceptance 达成最终结论后，Main 按 `core/project-memory.md` §3 判断是否写入项目记忆（常规任务默认 `SKIP`）；记忆结果不改变业务 Verdict。
+验收后按 `core/project-memory.md` §3 决定是否保留经验，默认 `SKIP`，不改变业务结论。
 
 ### 按需异常复盘
 
-当任务出现同一问题连续两轮修复失败、模型路由错误、成本异常偏高或流程严重受阻时，Main 在 `overview.md`（或独立 `retro.md`）简要记录根因与改进措施；未经用户明确同意，不得通过降低原验收标准放行。
+同一问题两轮未修好、模型不符、费用异常或流程受阻时，记录原因与下一步。不得未经用户同意降低质量标准让任务通过。
 
 ### 阶段预算
 
-Main 使用 `scripts/wait-agent.sh` 默认分段等待（单次约 4 分钟返回，见 `runtimes/README.md`），收到 `still_working`（退出码 `1`）时自动续等，在停滞（退出码 `3`）或触及费用上限（退出码 `4`）时立即介入：
+Pi扩展在配置的预算到达或出现有效事件时通知主会话，不为维持会话活跃发消息。操作者需要有限等待时，命令见 `runtimes/README.md`；达到上限只结束等待，不取消编码代理。无新日志本身不是终止理由。
 
-| 阶段 | 参考预算 | 停滞介入信号 |
-|---|---:|---|
-| Research / Review / Test | 15–20 分钟 | 连续两次探测无新进展或输出 |
-| Implement（常规 / 视觉） | 45–60 分钟 | 15 分钟内无任何代码/测试修改或阻塞报告 |
-| 定向修复（每轮） | 15 分钟 | 10 分钟内未跑通针对性单测 |
+| 阶段               |  参考预算 | 到限后怎么做                                         |
+| ------------------ | --------: | ---------------------------------------------------- |
+| 调研、审查、测试   | 15–20分钟 | 核对进程和阻塞证据，再决定继续等或请人处理           |
+| 常规实施、视觉实施 | 45–60分钟 | 结合实际代码、测试变化及阻塞报告判断，不只看输出间隔 |
+| 每轮定向修复       |    15分钟 | 核对针对性测试和未解决问题，不自动重派任务           |

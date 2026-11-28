@@ -1,0 +1,2 @@
+vp check
+CI=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null vp test run

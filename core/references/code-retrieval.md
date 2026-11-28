@@ -9,7 +9,7 @@
 | `Read` | 读取源码与文档；按完整逻辑块设置 `offset/limit`（如一次 100–200 行），避免在 Shell 中反复跑数十次小切片 `sed -n` |
 | `rg` / 原生 `grep` | 精确文本、标识符与引用搜索；限定源码与文档目录（如 `apps/`、`packages/`、`src/`、`docs/`），排除 `node_modules`、构建目录与隐藏工具缓存 |
 | `fd` | 文件名、目录和路径定位 |
-| CodeGraph | 跨文件调用链与符号关系增强（可选）；Review 阶段以 `git diff` + `Read` 为主，仅在跨文件调用方不明时定点补查 |
+| CodeGraph | 跨文件调用链与符号关系增强（可选）；Review 阶段以实际代码差异和 `Read` 为主，仅在跨文件调用方不明时定点补查 |
 
 同一未修改文件片段不重复读取；修改任何仓库文件统一使用 `edit` / `write`，严禁使用 `python3` / `node` / `sed -i` 脚本改写文件（`core/workflow.md` §1）。
 

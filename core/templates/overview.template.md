@@ -1,53 +1,34 @@
-# 任务总览
+# 任务摘要
 
-> 标题与正文按 Output Language 生成（core/workflow.md §2）。仅保留实际需要的项，保持紧凑导航。
+> 按任务语言生成。`task.json` 是状态来源，本文件只作摘要和导航。可通过运行环境的任务状态命令取得当前摘要，不在这里手填批准、费用或审查指纹。
 
-## 状态
+## 状态与目标
+
 - Task ID:
+- Task State: <task.json绝对路径>
 - Output Language:
-- Task Root（绝对路径）:
-- Repository Root（绝对路径）:
-- 类型 / 级别:
-- Main 配置: <Runtime / Model / Thinking>
-- 当前授权与模型限制: <用户已确认的实施/外部授权、禁用模型或费用上限>
-- 当前阶段 / Verdict: <IN PROGRESS | PASS | BLOCKED | NEEDS USER DECISION | NEEDS DEVELOPER REVIEW>
-- Developer Review: <REQUIRED | RECOMMENDED | NOT REQUIRED> — <PENDING | APPROVED | CHANGES REQUESTED | N/A>
-- 批准依据与版本: <用户原话或会话引用 + 批准时的代码树指纹；未批准填 N/A>
-- External Delivery: <N/A | COMPLETE | PARTIAL>
-- Reviewed Tree: <`gate.sh tree` 输出；由 Main 在每次 Review / 复审完成后写入>
-- Fast Lane Tree: <N/A | `gate.sh tree` 输出（仅走过快速通道时）>
-- Project Memory: <SKIP（默认） | UPDATED | PROPOSE> — <一句话说明>
+- Repository Root:
+- 原始目标与允许范围:
+- 当前阶段与下一步: <谁继续做什么；需要用户决定时说明问题>
+- Developer Review: <从任务记录生成的要求与确认摘要，非批准记录>
+- External Delivery: <已授权的外部步骤及实际结果；不适用写N/A>
+- Project Memory: <SKIP（默认） | UPDATED | PROPOSE> — <原因>
 
-## 目标与基线
-- 原始目标与范围:
-- Base Commit: <任务开始时 git rev-parse HEAD 的完整输出，不用短提交号>
-- 初始工作区状态: <CLEAN / DIRTY；列出既有修改及重叠文件处理说明>
-- Allowed / Excluded Paths:
+## 报告与证据
 
-## 参与者与产物导航
-| 角色 | 模型 / Thinking | Subtask / Session | 产物路径 | 状态 |
-|---|---|---|---|---|
-| Main | | Main | `overview.md`、`decisions.md`、`plan.md` | |
-| Researcher（按需） | | | `subtasks/research/research.md` | |
-| Implementer | | | `subtasks/implement/handoff.md` | |
-| Reviewer | | | `subtasks/review/review.md` | |
+| 材料       | 路径与用途                                           |
+| ---------- | ---------------------------------------------------- |
+| 基线       | <开始时HEAD、已有暂存/未暂存/新增文件的记录与副本>   |
+| 决策与方案 | <仅列实际创建的decisions.md / plan.md；没有写「无」> |
+| 实施报告   | <本轮报告、执行记录与检查日志>                       |
+| 审查       | <Main 审查记录或独立审查本轮报告与执行记录；不将历史报告当成本轮结论> |
+| 用户授权   | <task.json内相应批准及原话引用；各类授权不互相替代>  |
+| 用量快照   | <快照路径、源会话范围与截止位置；估价非实付>         |
 
-## 决策索引
-无实质决策时写 `No material decisions`。
+## 待办与风险
 
-| ID | 决策摘要 | Origin | Status | Product / Domain Approval |
-|---|---|---|---|---|
-| | | USER_APPROVED / PROJECT_CONVENTION / AGENT_PROPOSAL | CONFIRMED / PROPOSED | APPROVED / NOT_REQUIRED |
-
-## 验证与审阅摘要
-- 核心变更与调用链摘要:
-- 验收对应证据: <逐项区分真实观察 / 受控验证 / 尚未验证，附证据路径>
-- 已通过检查与日志: <命令、所查版本、时间、退出码及预期/实际范围；复用旧日志时说明未受影响的原因>
-- Review 结论: <本轮发现与累计未解决项分别列出，保留 Finding ID>
-- 视觉验证（适用时）:
-- 未解决事项 / 残余风险: <逐项记录后续处理 / 接受风险 / 不处理、理由和已确认负责人；未确定写待确认>
-- 流程例外（发生时）: <如 Main 接管生产修复，说明原因、范围和独立复核安排>
-
-## Models & Usage
-- Main: <Runtime / Model / Thinking>（<tokens / cost>）
-- Subagents: <各角色实际 Model 与汇总 cost；未知注明原因>
+- 核心实现与检查摘要:
+- 实际观察 / 受控验证 / 尚未验证:
+- 本轮问题与历史未解决项: <沿用问题ID，说明处理决定>
+- 流程例外: <发生时记录原因、范围和相应审查安排>
+- 下一步负责人及等待条件:

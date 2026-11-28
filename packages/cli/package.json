@@ -1,0 +1,14 @@
+{
+  "name": "@agent-workbench/cli",
+  "private": true,
+  "bin": {
+    "agent-workbench": "./src/index.ts"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@agent-workbench/workflow": "workspace:*"
+  }
+}

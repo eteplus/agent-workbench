@@ -1,126 +1,109 @@
 # Agent Workbench
 
-面向个人开发环境的多 Runtime Agent 工作流仓库。支持 **Claude Code 或 Pi 担任 Main**，通过 **Herdr → Pi Agent** 委派需要独立上下文的子任务。
+面向本地个人开发环境的多代理工作流工作台。Pi 担任主会话（Main），负责理解目标、确认范围、派发任务、核对结果并与你完成验收；需要独立上下文的实施与审查，由主会话通过 Herdr 交给 Pi 子代理执行。
 
-> **项目状态**：本工作流仍在持续完善，来自维护者个人的 Agent 开发实践，主要适配当前维护者的工具链和工作习惯。内容仅供参考与学习，请结合自身项目和风险偏好按需调整。
+> **项目状态**：仍在持续打磨，主要适配个人本地工具链。核心模块和 Pi 扩展已完成自动化测试，真实 `Main -> Herdr -> Pi` 完整流程与费用对照仍需在实际开发任务中进一步验证。
 
 ## 架构
 
 ```text
-Claude Code ─┐
-             ├── Main /workflow (Intake / Clarify / Plan / 收尾快速通道)
-Pi ──────────┘         │
+Pi 主会话 /workflow：确认目标、澄清、计划、派发、验收
+                       │
                        ▼
-                 Herdr Automation (Pane 复用 + 自动回收)
+              Herdr：管理独立子窗口与 Pi 子代理
                        │
           ┌────────────┼────────────┐
           ▼            ▼            ▼
-      Research     Implement   Review / Test
-      (按需调研)  (TDD + 视觉)  (跨模型家族审查)
+       按需调研       独立实施      独立审查 / 按需测试
+      Research      Implement      Review / Test
           └────────────┼────────────┘
                        ▼
-          Main Gate / Developer Review / Cleanup
+        主会话核对检查 → 审查通过 → 用户批准 → 清理子窗口
+                       │
+        state.db（SQLite 事务状态）+ 只读 task.json 快照
 ```
 
-- **Core**：任务分级、收尾快速通道、模型路由、权限、Contract、Git 证据、跨家族 Review 与验收的统一规则（其他文件不重复定义）；术语表见 [`core/README.md`](core/README.md#术语)。
-- **Runtimes**：Claude Code Skill 与 Pi 提示词模板，共用 `/workflow` 启动与续接入口。
-- **Herdr → Pi**：Main 管理并复用子 Agent Pane，等待进展并在任务完成时一键回收。
-- **Skills**：维护个人专项 Skill（如 `ui-impl`），并通过 `pnpx skills` 同步到各工具。
+- **核心规范（`core/`）**：定义任务分级、角色分工、权限约定、任务单和验收标准。角色说明见[核心索引](core/README.md#术语)。
+- **核心引擎（`packages/workflow`）**：按 `base -> git/herdr -> domain -> ports -> store -> adapters -> services -> view` 分层；用 Node 24 内置 `node:sqlite`（WAL 模式，9 张规范化表）保存任务状态，事务提交后自动刷新只读 `task.json` 与 `.notify` 通知信号。支持并行只读角色（`researcher` / `tester`）、可选 `git worktree` 任务隔离（`workspaceMode: 'worktree'`）以及按交付前检查条件自动提交/推送的策略（`policy.delivery`，默认 `local_only`）。
+- **Pi 扩展（`packages/pi`）**：提供 `/workflow` 命令族、结构化工作流工具和会话绑定。普通聊天不受任何限制；激活任务后，本地开发场景下读文件、搜索和执行命令对所有角色开放，仅对 `write` / `edit` 做轻量的角色分工防误改拦截。
+- **命令行工具（`packages/cli`）**：统一为一个入口 `packages/cli/src/index.ts`，提供 `doctor`、`gate`、`cleanup`、`check`、`install-global`、`run-pi` 六个薄子命令，全部直接调用核心引擎。
 
 ## 环境与依赖
 
-| 类别 | 依赖 | 必要性 / 用途 |
-|---|---|---|
-| 主端环境 | Claude Code **或** Pi | 二选一，担任 Main / Planner |
-| 子代理环境 | Pi Coding Agent | 必需；执行 L2 子任务（按需 Research、Implement、独立 Review / Test） |
-| 进程与窗口调度 | Herdr | 必需；管理 Pane、复用和控制 Pi 子 Agent |
-| 模型凭据 | Main 与 Pi 可用的模型凭据 | 必需；跨家族路由见 `core/model-routing.md` |
-| 技能安装 | Node.js / pnpm / `pnpx skills` | 安装和同步 Skills 时需要；见 `skills/README.md` |
-| 工程辅助技能 | `mattpocock/skills` 指定 Skills | 可选辅助：Pi 可装 `tdd` / `codebase-design`，Main 可按需使用 `grilling` / `domain-modeling` / `retro` 等；详见 `skills/README.md` |
-| 视觉验证工具 | `ui-impl`、真实浏览器工具、视觉模型 | 仅 `Visual Implementation` 任务需要 |
-| 代码检索 | `@colbymchenry/codegraph` | 可选；未安装时直接使用 `rg` / `fd` / `read` |
+| 类别           | 依赖                  | 说明                                                                  |
+| -------------- | --------------------- | --------------------------------------------------------------------- |
+| 主会话与子代理 | Pi Coding Agent       | 主会话和子代理均由 Pi 运行                                            |
+| 窗口与进程管理 | Herdr                 | 管理专用子窗口与子代理启动，主会话需运行在 Herdr 管理的终端窗口中     |
+| 运行环境       | Node.js 24+、pnpm 12+ | 使用 Node 24 原生 TypeScript 运行与内置 `node:sqlite`，不需要预先构建 |
+| 开发检查       | Vite+                 | 用于格式化、代码检查、类型检查与运行测试                              |
 
 ## 快速开始
 
-### 1. 设置仓库路径
-
-将仓库放在固定位置，例如 `~/Workspace/agent-workbench`，并在 Shell 配置文件（如 `~/.zshrc`）中设置：
+### 1. 安装依赖
 
 ```bash
 export AGENT_WORKBENCH_ROOT="$HOME/Workspace/agent-workbench"
+cd "$AGENT_WORKBENCH_ROOT"
+pnpm install --frozen-lockfile --ignore-scripts
 ```
 
-重新打开终端或执行 `source ~/.zshrc`，确保 Main Runtime 与 Herdr 启动的进程均可读取该变量。
-
-### 2. 安装入口与本仓库 Skill
+### 2. 安装 Pi 扩展
 
 ```bash
-cd "$AGENT_WORKBENCH_ROOT"
-./scripts/install-runtime-links.sh
-
-# Claude Code 作为 Main 时安装入口 Skill（选择软链接安装）
-pnpx skills add "$AGENT_WORKBENCH_ROOT/runtimes/claude-code" \
-  --skill workflow --agent claude-code --global
-
-# 安装视觉实现 Skill（选择软链接安装）
-pnpx skills add "$AGENT_WORKBENCH_ROOT/skills" \
-  --skill ui-impl --agent claude-code --agent pi --global
+"$AGENT_WORKBENCH_ROOT/scripts/install-global.sh"
 ```
 
-Pi 活动 Session 执行 `/reload`。第三方辅助 Skills 的按需安装说明见 [`skills/README.md`](skills/README.md)。
+该脚本会调用 `packages/cli/src/index.ts install-global` 把扩展路径写入 `~/.pi/agent/settings.json`（修改前自动留备份）；加 `--uninstall` 可移除。临时加载也可以用：
 
-### 3. 开始任务
+```bash
+pi -e "$AGENT_WORKBENCH_ROOT/packages/pi/src/index.ts"
+```
 
-- Claude Code 或 Pi：`/workflow <任务目标>`
-- 后续直接说「继续」或调整目标。L0/L1 任务及 Gate / Developer Review 阶段无生产逻辑风险的收尾微调由 Main 原地快速完成；L2 任务通过独立完整的 Contract 委派子 Agent，并复用同角色 Pane。
+### 3. 在目标项目配置并启动任务
 
-## 任务产物与记忆
+首次在项目中使用，先确保 `.agents/workflow/` 已被 Git 忽略，然后输入：
 
-L2 任务使用单一本地目录 `.agents/workflow/tasks/<task-id>/`（默认不纳入 Git 提交，未忽略时建议加入项目本地 `.git/info/exclude`）：
+```text
+/workflow:setup
+```
 
-- `overview.md`：唯一状态入口与产物导航。
-- `decisions.md`（有实质决策时）、`plan.md`（多文件或契约变化时）。
-- `subtasks/implement/handoff.md`、`subtasks/review/review.md`（按需含 `subtasks/research/research.md`、`subtasks/test/test-report.md` 及视觉任务的 `visual-report.md` + `screenshots/`）。
-- 干净工作区直接以 `git diff <Base Commit>` 与先改后测日志作为验收依据，不生成多轮重复快照目录。
+保存该项目的角色模型偏好、默认允许路径和固定检查命令。之后输入：
 
-跨任务项目记忆保存在目标项目本地 `.agents/workflow/memory/project-memory.md`（规则见 [`core/project-memory.md`](core/project-memory.md)），采用 Workflow 时由 Main 默认维护，常规任务默认 `SKIP`，仅记录代码与正式文档未覆盖的实战经验（权限见 [`core/permissions.md`](core/permissions.md) §1）。对外议题交付遵循 [`core/permissions.md`](core/permissions.md) §3 的脱敏与回读要求。
+```text
+/workflow <任务目标>
+```
 
-## 文档与脚本导航
+1. 确认目标、允许修改范围和本地已有改动保护后，程序创建任务目录、初始化 `state.db`、导出只读 `task.json`，并保存开工前的文件快照。
+2. 主会话完善计划后调用 `workflow_dispatch` 派实施角色；实施完成后调用 `workflow_diff` 查看本次任务的新增改动。
+3. 低风险改动且未开启强制跨模型家族审查时，主会话可直接用 `workflow_main_review` 审查；其余派独立 `reviewer`。审查要求修改时用 `workflow_rework` 交回原实施会话，中断或代码被改时用 `workflow_resume` 继续原实施会话。
+4. 检查与审查通过后，由你核对差异并执行 `/workflow:approve` 批准当前版本，主会话再调用 `workflow_finalize` 完成交付、关闭本任务创建的子窗口并清理中间产物。
 
-| 路径 | 职责 |
-|---|---|
-| [`core/README.md`](core/README.md) | Core 文件职责、术语表与文档语言约定 |
-| [`core/workflow.md`](core/workflow.md) | Main 职责、启动续接、阶段流程与 Session 复用 |
-| [`core/task-classification.md`](core/task-classification.md) | L0/L1/L2、收尾快速通道与方案条件 |
-| [`core/model-routing.md`](core/model-routing.md) | 模型偏好、跨家族 Review 约束与成本闸门 |
-| [`core/permissions.md`](core/permissions.md) | 权限分工、目录级写入边界、记忆授权与外部操作约束 |
-| [`core/task-contract.md`](core/task-contract.md) | 独立任务单（Contract）、内嵌角色约束与产物结构 |
-| [`core/acceptance.md`](core/acceptance.md) | 测试、状态覆盖、Git 证据、跨家族 Review、局部截图、Gate 与最终报告 |
-| [`core/project-memory.md`](core/project-memory.md) | 项目记忆的边界、预算与维护规则 |
-| [`runtimes/README.md`](runtimes/README.md) | Runtime 入口、Herdr 调度、Pane 复用与清理协议 |
-| [`skills/README.md`](skills/README.md) | 个人 Skills、第三方依赖、安装和同步 |
-| [`scripts/run-check.sh`](scripts/run-check.sh) | 统一执行检查，记录命令、版本、起止时间与真实退出码，保存完整日志（`core/acceptance.md` §2） |
-| [`scripts/wait-agent.sh`](scripts/wait-agent.sh) | 分段限时等待子 Agent，探测停滞与费用上限，避免工具单次超时 |
-| [`scripts/gate.sh`](scripts/gate.sh) | `tree` 计算代码树指纹；`technical` 核对基线和审查版本；`check` 另查人工批准与终态。参数缺失或多余时报错，证据内容仍须人工核对 |
-| [`scripts/cleanup-agents.sh`](scripts/cleanup-agents.sh) | 任务完成或终止时一键关闭子 Agent 与 Pane（自动保护 Main Pane） |
-| [`scripts/session-progress.mjs`](scripts/session-progress.mjs) | 探测 Pi Session 活跃度、上下文 Token 与模型花费 |
-| [`scripts/evidence-snapshot.sh`](scripts/evidence-snapshot.sh) | 仅用于重叠脏工作区基线备份及未跟踪文件行级比对 |
+## 任务目录与工作区结构
 
-运行 `node --test scripts/check-workflow.mjs` 验证全部文档链接、章节指针、Contract/模板结构及脚本自动化回归；行为场景参考 [`tests/workflow-scenarios.md`](tests/workflow-scenarios.md)。
+任务目录位于目标项目的 `.agents/workflow/tasks/<任务编号>/`（开启 `workspaceMode: 'worktree'` 时，隔离工作区位于 `.agents/workflow/worktrees/<任务编号>/`，对应分支为 `workflow/<任务编号>`）：
 
-## 许可证
+| 路径                                         | 用途                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `state.db`                                   | 唯一的任务状态库（SQLite WAL 事务存储，保存轮次、派发、批准、决定、会话与检查记录） |
+| `task.json`                                  | 状态变更事务提交后自动刷新的只读快照，供查看和触发主会话通知同步                    |
+| `plan.md`、`decisions.md`、`overview.md`     | 计划、决定记录和摘要文档                                                            |
+| `<角色>-contract.md`、`report-<操作编号>.md` | 各角色任务单与每轮执行报告                                                          |
+| `evidence/`                                  | 开工前的文件快照、本次改动补丁、固定检查日志、请求观测、用量快照与超长输出日志      |
 
-本项目的自有代码、工作流规则、模板和文档采用 [MIT License](LICENSE)。允许商业使用、修改和分发；分发副本或实质性内容时须保留版权声明与许可声明。
+## 文档与代码导航
 
-第三方 Skills、工具和依赖适用各自的许可证，本项目的 MIT License 不改变它们的授权条件。使用本工作流不会自动改变目标项目的许可证。
-
-## 参考资料
-
-- [Herdr Agent Automation](https://herdr.dev/tui/docs/agent-automation/)
-- [Herdr Integrations](https://herdr.dev/tui/docs/integrations/)
-- [Pi Skills](https://pi.dev/docs/latest/skills)
-- [Pi Prompt Templates](https://pi.dev/docs/latest/prompt-templates)
-- [Claude Code Skills](https://code.claude.com/docs/en/skills)
-- [Vercel Skills CLI](https://github.com/vercel-labs/skills/blob/main/docs/commands.md)
-- [Matt Pocock Skills](https://github.com/mattpocock/skills)
-- [CodeGraph](https://github.com/colbymchenry/codegraph)
+| 路径                                           | 职责                                                        |
+| ---------------------------------------------- | ----------------------------------------------------------- |
+| [核心索引](core/README.md)                     | 核心文档分工、术语与语言约定                                |
+| [工作流程](core/workflow.md)                   | 主会话与子代理完整协作步骤                                  |
+| [任务分级](core/task-classification.md)        | L0/L1/L2 分级与审查选择                                     |
+| [模型设置](core/model-routing.md)              | 角色模型偏好、跨家族核验与费用说明                          |
+| [权限约定](core/permissions.md)                | 角色分工、写文件防呆与外部操作授权                          |
+| [任务单规范](core/task-contract.md)            | 任务单与报告格式要求                                        |
+| [检查与验收](core/acceptance.md)               | 固定检查、差异分类、审查与批准规则                          |
+| [项目记忆](core/project-memory.md)             | 跨任务项目记忆维护规则                                      |
+| [运行环境](runtimes/README.md)                 | Herdr 与 Pi 运行契约概览                                    |
+| [Pi 适配说明](runtimes/pi/adapter.md)          | Pi 命令、工具、异常恢复与诊断详情                           |
+| [核心引擎入口](packages/workflow/src/index.ts) | 统一对外导出的领域规则、存储与业务服务                      |
+| [Pi 扩展入口](packages/pi/src/index.ts)        | Pi 斜杠命令、工作流工具与事件钩子                           |
+| [统一命令行入口](packages/cli/src/index.ts)    | `doctor / gate / cleanup / check / install-global / run-pi` |
