@@ -5,3 +5,7 @@ pmOnFail: ignore
 allowBuilds:
   '@google/genai': false
   protobufjs: false
+minimumReleaseAgeExclude:
+  - '@earendil-works/*'
+  - '@babel/runtime@7.29.16'
+  - 'ws@8.23.1'

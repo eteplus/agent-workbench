@@ -15,5 +15,7 @@ jobs:
           node-version: '24'
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run check
-      - run: CI=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null pnpm run test
+        env:
+          VP_GIT_HOOKS: '0'
+      - run: pnpm exec vp check
+      - run: CI=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null pnpm exec vp test run

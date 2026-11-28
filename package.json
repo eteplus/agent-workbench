@@ -7,7 +7,6 @@
     "format": "vp fmt",
     "lint": "vp lint",
     "typecheck": "vp check --no-fmt --no-lint",
-    "check": "vp check",
     "test": "vp test run",
     "prepare": "vp hooks enable"
   },
