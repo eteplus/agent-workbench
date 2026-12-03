@@ -110,7 +110,7 @@ export type ActiveCheckEntry = {
 
 export type ExtensionOperations = {
   sealMainSession: () => void;
-  leaveTask: (context: PiContext) => void;
+  leaveTask: (context: PiContext, options?: { preservePromptPrefix?: boolean }) => void;
   syncNow: (context: PiContext) => Promise<unknown>;
   startSync: (context: PiContext) => Promise<void>;
   stopSync: () => void;
@@ -159,6 +159,8 @@ export type ExtensionRuntime = {
   activeChecks: Map<string, ActiveCheckEntry>;
   pendingModelRun: ActiveModelRunBinding | null;
   rulesDigest: string | null;
+  frozenRulesSection: string | null;
+  sentFullContext: boolean;
   activating: boolean;
   bindingInactive: boolean;
   syncActive: boolean;
@@ -279,6 +281,8 @@ export function createExtensionRuntime(pi: ExtensionAPI, extensionPath: string):
     activeChecks: new Map(),
     pendingModelRun: null,
     rulesDigest: null,
+    frozenRulesSection: null,
+    sentFullContext: false,
     activating: false,
     bindingInactive: false,
     syncActive: true,
@@ -324,8 +328,8 @@ export function createExtensionRuntime(pi: ExtensionAPI, extensionPath: string):
       const currentNormal = active.filter((name) => !runtime.registeredTools.has(name));
       runtime.normalToolSnapshot ??= currentNormal;
       if (!role) {
-        const restore = [...new Set(runtime.normalToolSnapshot)];
-        if (active.length !== restore.length || active.some((name) => !restore.includes(name))) {
+        const restore = active.filter((name) => !runtime.registeredTools.has(name));
+        if (active.length !== restore.length) {
           pi.setActiveTools(restore);
         }
         return [];

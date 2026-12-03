@@ -889,7 +889,7 @@ describe('工作流核心流程与状态机', () => {
         ['added.ts', 'clean.ts', 'dirty.ts'],
       );
 
-      // saveCheckpoint 省略或 CRLF goal 时自动对齐，真不一致才拒
+      // saveCheckpoint 始终以 task.goal 为准，即使传入改写后的目标也不报错
       const cp1 = saveCheckpoint(expandedTask.taskDir, {
         constraints: ['不提交'],
         decisions: [],
@@ -911,20 +911,17 @@ describe('工作流核心流程与状态机', () => {
         review: '已对齐',
       });
       assert.equal(cp2.goal, '行一\n行二');
-      assert.throws(
-        () =>
-          saveCheckpoint(expandedTask.taskDir, {
-            goal: '别的目标',
-            constraints: [],
-            decisions: [],
-            unresolved: [],
-            checks: [],
-            risks: [],
-            evidence: [],
-            review: '错',
-          }),
-        /checkpoint_goal_mismatch/,
-      );
+      const cp3 = saveCheckpoint(expandedTask.taskDir, {
+        goal: '改写后的目标',
+        constraints: [],
+        decisions: [],
+        unresolved: [],
+        checks: [],
+        risks: [],
+        evidence: [],
+        review: '自动对齐到原始目标',
+      });
+      assert.equal(cp3.goal, '行一\n行二');
 
       // dispatchRole rework empty vs too long
       const fake = createFakeHerdr(expandedTask.taskDir, fixture.sessionsDir);

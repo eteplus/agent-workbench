@@ -15,6 +15,8 @@ import {
   cleanupTerminalArtifacts,
   findProjectRoot,
   findVerifiedLiveAgent,
+  formatTaskGoalPreview,
+  formatTaskTitle,
   getCurrentRunForRole,
   HerdrClient,
   isChildRole,
@@ -175,13 +177,34 @@ export function registerWorkflowCommands(runtime: ExtensionRuntime): void {
     description: '读取任务目录里的授权申请文件，由你逐项确认后写入批准记录',
     handler: async (pathArg, rawContext) => {
       const context = rawContext as unknown as PiContext;
-      assertCondition(runtime.config && context.hasUI, 'human_confirmation_required');
-      const task = loadTask(runtime.config.taskDir);
-      const target = realpathSync(resolve(task.repo, pathArg.trim()));
-      assertCondition(
-        isInsideDir(realpathSync(task.taskDir), target, false) && existsSync(target),
-        'receipt_outside_task',
-      );
+      assertCondition(context.hasUI, 'human_confirmation_required');
+      const rawPath = pathArg.trim();
+      assertCondition(rawPath.length > 0, 'authorize_path_required');
+
+      let task;
+      let target: string;
+      const attached = Boolean(runtime.config);
+      if (runtime.config) {
+        task = loadTask(runtime.config.taskDir);
+        const candidate = resolve(task.repo, rawPath);
+        assertCondition(existsSync(candidate), 'receipt_outside_task');
+        target = realpathSync(candidate);
+        assertCondition(
+          isInsideDir(realpathSync(task.taskDir), target, false),
+          'receipt_outside_task',
+        );
+      } else {
+        const repo = findProjectRoot(context.cwd);
+        const candidate = resolve(repo, rawPath);
+        assertCondition(existsSync(candidate), 'receipt_outside_task');
+        target = realpathSync(candidate);
+        const matched = listProjectTasks(repo).find((item) =>
+          isInsideDir(realpathSync(item.taskDir), target, false),
+        );
+        assertCondition(matched, 'receipt_outside_task');
+        task = matched;
+      }
+
       const approval = JSON.parse(readFileSync(target, 'utf8')) as {
         kind: ApprovalKind;
         taskId?: string;
@@ -193,12 +216,20 @@ export function registerWorkflowCommands(runtime: ExtensionRuntime): void {
         evidence?: { quote?: string; reference?: string };
         source?: string;
       };
+      if (!attached) {
+        assertCondition(approval.kind === 'external', 'workflow_not_attached');
+      }
       assertCondition(
         await context.ui.confirm('确认本项授权', JSON.stringify(approval, null, 2)),
         'user_declined',
       );
       recordApproval(task.taskDir, approval);
-      context.ui.notify('已保存本项授权记录。', 'info');
+      context.ui.notify(`已保存本项授权记录（任务 ${task.id}）。`, 'info');
+      const summaryLine = approval.source?.trim() ? `\n授权内容：${approval.source.trim()}` : '';
+      runtime.pi.sendUserMessage(
+        `用户已通过 /workflow:authorize 确认任务 ${task.id} 的本项 ${approval.kind} 授权（文件：${rawPath}）。${summaryLine}\n请严格在本次授权范围内继续执行，不要扩大授权范围。`,
+        { deliverAs: 'followUp' },
+      );
     },
   });
 
@@ -211,11 +242,15 @@ export function registerWorkflowCommands(runtime: ExtensionRuntime): void {
       const repo = findProjectRoot(context.cwd);
       const candidates = listProjectTasks(repo).filter((task) => !isTerminalTask(task));
       assertCondition(candidates.length > 0, 'workflow_task_missing');
+      const candidateOptions = candidates.map((task) => ({
+        label: `${task.id}: ${formatTaskTitle(task.goal, 80)}`,
+        task,
+      }));
       const selected = await context.ui.select(
         '选择要接管的任务（请先确认旧主会话已经关闭）',
-        candidates.map((task) => `${task.id}: ${task.goal}`),
+        candidateOptions.map((item) => item.label),
       );
-      const matched = candidates.find((task) => `${task.id}: ${task.goal}` === selected);
+      const matched = candidateOptions.find((item) => item.label === selected)?.task;
       assertCondition(matched, 'workflow_selection_cancelled');
       const reasonInput = await context.ui.input('请输入接管原因', '旧主会话意外关闭');
       const reason = reasonInput?.trim() ?? '';
@@ -223,7 +258,7 @@ export function registerWorkflowCommands(runtime: ExtensionRuntime): void {
       assertCondition(
         await context.ui.confirm(
           '确认接管任务',
-          `任务：${matched.id}（${matched.goal}）\n旧主会话：${matched.entry.mainSessionId ?? '无'}\n接管不会批准代码或改动轮次结果。`,
+          `任务：${matched.id}\n目标：${formatTaskGoalPreview(matched.goal)}\n旧主会话：${matched.entry.mainSessionId ?? '无'}\n接管不会批准代码或改动轮次结果。`,
         ),
         'user_declined',
       );

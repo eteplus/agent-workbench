@@ -34,6 +34,7 @@ import {
   isRepoRelativePath,
 } from '#domain/paths';
 import { summarizeChecks } from '#domain/profile';
+import { formatTaskGoalPreview } from '#domain/task-goal';
 import { applyTaskStageTransition } from '#domain/task-state-machine';
 import {
   assertBaselineSatisfied,
@@ -300,7 +301,7 @@ export async function approveCurrentVersion(params: {
   const confirmed = await params.dialog.ui.confirm(
     '批准当前代码版本（不授权提交、推送或外部发布）',
     [
-      task.goal,
+      formatTaskGoalPreview(task.goal),
       `当前版本：${currentTree}`,
       `允许范围：${formatScopeDescription(task.allowedPaths)}`,
       `固定检查：${summarizeChecks(task).message}`,

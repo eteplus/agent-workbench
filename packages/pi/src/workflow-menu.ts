@@ -1,6 +1,7 @@
 import {
   assertCondition,
   findProjectRoot,
+  formatTaskTitle,
   isDispatchPending,
   listProjectTasks,
   listTaskMenuActions,
@@ -41,7 +42,10 @@ export function createWorkflowMenu(runtime: ExtensionRuntime) {
         return undefined;
       }
       if (choice === '开始新任务') {
-        return context.ui.input('请输入任务目标（下一步会让你确认修改范围）');
+        const promptTitle = '请输入任务目标（支持多行与长文本，下一步会让你确认修改范围）';
+        return typeof context.ui.editor === 'function'
+          ? context.ui.editor(promptTitle, '')
+          : context.ui.input(promptTitle);
       }
       if (choice === '接续已有任务') {
         const tasks = listProjectTasks(findProjectRoot(context.cwd));
@@ -49,11 +53,15 @@ export function createWorkflowMenu(runtime: ExtensionRuntime) {
           context.ui.notify('当前项目还没有任务，输入 /workflow <目标> 开始新任务。', 'info');
           return undefined;
         }
+        const taskOptions = tasks.map((task) => ({
+          label: `${task.id}: ${formatTaskTitle(task.goal, 80)}`,
+          id: task.id,
+        }));
         const selected = await context.ui.select(
           '选择要接续的任务',
-          tasks.map((task) => `${task.id}: ${task.goal}`),
+          taskOptions.map((item) => item.label),
         );
-        return tasks.find((task) => `${task.id}: ${task.goal}` === selected)?.id;
+        return taskOptions.find((item) => item.label === selected)?.id;
       }
       return undefined;
     }

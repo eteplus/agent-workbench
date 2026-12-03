@@ -37,6 +37,7 @@ import {
   isValidAllowedPaths,
 } from '#domain/paths';
 import { mergeDefaultPolicy, validateProjectProfile } from '#domain/profile';
+import { formatTaskGoalPreview, parseTaskGoal } from '#domain/task-goal';
 import {
   computeTreeHash,
   findProjectRoot,
@@ -69,10 +70,10 @@ function getContractTitle(role: ChildRole): string {
 
 function getRoleInstructions(role: ChildRole): string {
   if (role === 'implementer') {
-    return '只修改允许范围内的文件，保留你接手前已有的本地改动，不暂存、不提交、不切分支。可以用 bash 跑日常测试和构建；项目配置的固定检查用 workflow_check 记录。完成本轮后写好报告并调用 workflow_finish，程序会自动保存允许范围内的本次改动记录。';
+    return '只修改允许范围内的文件，保留你接手前已有的本地改动，不暂存、不提交、不切分支。读取文件和搜索代码优先使用 read、grep 或 codemode，不要为单步查看反复调用 bash。不要在 /tmp 等外部目录解压仓库并创建或改写指向主仓库 node_modules 的符号链接（对照基线代码只读使用 git show）。修改完成后最多执行一次完整验证，没有新增改动时不要重复执行；项目配置的固定检查用 workflow_check 记录。完成本轮后写好报告并调用 workflow_finish，程序会自动保存允许范围内的本次改动记录。';
   }
   if (role === 'reviewer') {
-    return '审查角色不修改业务代码。先调用 workflow_diff 查看本轮实际改动，再重点核对正式改动文件和顺带变动说明是否合理；需要看任务开始前的原始内容时调用 workflow_initial_read。报告里写清结论（pass/rework/fail/human）和依据，完成后调用 workflow_finish。如果审查期间代码发生变动无法确认，填 status=blocked、verdict=human。';
+    return '审查角色不修改业务代码。先调用 workflow_diff 获取全部改动文件列表，随后尽量通过 1 到 2 次 codemode 并发脚本或单轮并行工具调用，一次性读取全部改动文件、相关代码并执行只读检查；不要对同一文件分多次小段读取，也不要为单条查看反复调用 bash。需要查看任务开始前的原始内容时调用 workflow_initial_read。报告里写清结论（pass/rework/fail/human）和依据，完成后调用 workflow_finish。如果审查期间代码发生变动无法确认，填 status=blocked、verdict=human。';
   }
   return '只做调研或验证，不修改业务代码；把结论和验证依据写入本轮指定报告后调用 workflow_finish。';
 }
@@ -85,6 +86,8 @@ function buildRoleContract(role: ChildRole, goal: string): string {
 先阅读 task.json、plan.md 和项目 AGENTS.md。只执行本轮 Run ID 对应的任务指令，不要沿用上一轮的结论或批准。本轮唯一允许写入的任务文件是指令里给出的报告路径，不能直接编辑 state.db 或 task.json。
 
 ${getRoleInstructions(role)}
+
+使用 codemode 时，tools 是内置对象，不要声明同名变量（例如 const tools = ...）；searchTools('关键词') 只接受字符串参数；解析 JSON 文件时优先用 bash 配合 jq，或在解析前先去掉分页提示行。
 
 报告中必须单独占一行写明 \`Run ID: <本轮 Run ID>\`（审查报告另需单独一行写明 \`Review Verdict: <结论>\`）。调用 workflow_finish 成功后立即结束本轮回复，不要继续调用工具。
 `;
@@ -118,7 +121,7 @@ export function createTask(params: {
 }): TaskSnapshot {
   const realRepo = findProjectRoot(params.repo);
   const profile = validateProjectProfile(params.profile);
-  assertCondition(isNonEmptyText(params.goal, 4000), 'goal_required');
+  const normalizedGoal = parseTaskGoal(params.goal);
   const workspaceMode: WorkspaceMode = params.workspaceMode ?? profile.workspaceMode ?? 'shared';
 
   const stamp = new Date()
@@ -185,7 +188,7 @@ export function createTask(params: {
     taskDir,
     repo: realRepo,
     base: repoGitStart.head,
-    goal: params.goal.trim(),
+    goal: normalizedGoal,
     stage: 'active',
     stopStatus: null,
     status: 'working',
@@ -228,7 +231,7 @@ export function createTask(params: {
     history: [
       {
         kind: 'task_created',
-        payload: { goal: params.goal.trim(), base: repoGitStart.head },
+        payload: { goal: normalizedGoal, base: repoGitStart.head },
         createdAt,
       },
     ],
@@ -715,19 +718,9 @@ export function saveCheckpoint(taskDir: string, summary: unknown): CheckpointRec
     );
     return value;
   }
-  function normalizeGoal(value: string): string {
-    return value.replace(/\r\n/g, '\n').trim();
-  }
   const { result } = updateTaskInTransaction(taskDir, (draft) => {
-    const rawGoal = summary.goal;
-    if (rawGoal !== undefined) {
-      assertCondition(typeof rawGoal === 'string', 'checkpoint_field_invalid:goal');
-      if (rawGoal.trim().length > 0) {
-        assertCondition(
-          normalizeGoal(rawGoal) === normalizeGoal(draft.goal),
-          'checkpoint_goal_mismatch',
-        );
-      }
+    if (summary.goal !== undefined) {
+      assertCondition(typeof summary.goal === 'string', 'checkpoint_field_invalid:goal');
     }
     assertCondition(typeof summary.review === 'string', 'checkpoint_field_invalid:review');
     const clean: CheckpointSummary = {
@@ -754,7 +747,7 @@ export function saveCheckpoint(taskDir: string, summary: unknown): CheckpointRec
 export function buildRecoveryText(taskDir: string): string {
   const task = loadTask(taskDir);
   const lines = [
-    `任务：${task.id}（目标：${task.goal}）`,
+    `任务：${task.id}（目标：${formatTaskGoalPreview(task.goal, { maxLength: 600, maxLines: 8 })}）`,
     `状态：${task.status}；版本：${computeTreeHash(getTaskWorkingRoot(task), task.base)}`,
     `允许范围：${formatScopeDescription(task.allowedPaths)}`,
   ];

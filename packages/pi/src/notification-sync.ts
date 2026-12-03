@@ -13,6 +13,49 @@ import {
 
 import type { ExtensionRuntime, PiContext } from './extension-state.ts';
 
+const ROLE_LABELS: Record<string, string> = {
+  implementer: '实施',
+  reviewer: '独立审查',
+  researcher: '调研',
+  tester: '测试',
+};
+
+const STATUS_LABELS: Record<string, string> = {
+  done: '已完成',
+  partial: '部分完成',
+  blocked: '已阻塞',
+  failed: '执行失败',
+  cancelled: '已取消',
+  invalid_evidence: '证据校验未通过',
+  agent_idle_without_finish: '已空闲但未结束',
+  agent_presence_unknown: '进程状态未知',
+  time_budget_reached: '已达到时间预算',
+};
+
+const VERDICT_LABELS: Record<string, string> = {
+  pass: '通过',
+  rework: '需要返修',
+  fail: '未通过',
+  human: '待人工确认',
+};
+
+function formatNotificationMessage(event: NotificationRecord, role?: string): string {
+  const roleLabel = role ? (ROLE_LABELS[role] ?? role) : '子任务';
+  const statusLabel = STATUS_LABELS[event.status] ?? event.status;
+  const verdictLabel =
+    event.verdict && event.verdict !== 'na'
+      ? (VERDICT_LABELS[event.verdict] ?? event.verdict)
+      : null;
+  const heading = verdictLabel
+    ? `子任务更新：${roleLabel}${statusLabel}（结论：${verdictLabel}）`
+    : `子任务更新：${roleLabel}${statusLabel}`;
+  const details = [`- 轮次：${event.runId}`];
+  if (event.reportPath) {
+    details.push(`- 报告：${event.reportPath}`);
+  }
+  return `${heading}\n${details.join('\n')}\n\n请先核对任务状态和当前代码，不要把完成当作用户批准。`;
+}
+
 export function createNotificationSync(runtime: ExtensionRuntime) {
   let wakeTimer: NodeJS.Timeout | undefined;
   let pollTimer: NodeJS.Timeout | undefined;
@@ -82,11 +125,18 @@ export function createNotificationSync(runtime: ExtensionRuntime) {
             continue;
           }
           runtime.queuedNotificationIds.add(event.id);
+          const run = task.runs.find((item) => item.runId === event.runId);
           try {
-            runtime.pi.sendUserMessage(
-              `[workflow-event:${event.id}] 子任务 ${event.runId} 当前状态为 ${event.status}。报告：${event.reportPath ?? '无'}。请先核对任务状态和当前代码，不要把完成当作用户批准。`,
-              { deliverAs: 'followUp' },
-            );
+            runtime.pi.sendUserMessage(formatNotificationMessage(event, run?.role), {
+              deliverAs: 'followUp',
+            });
+            runtime.pi.appendEntry('workflow-event-delivered', {
+              taskId: task.id,
+              eventId: event.id,
+              runId: event.runId,
+              status: event.status,
+              sentAt: new Date().toISOString(),
+            });
           } catch (error) {
             runtime.queuedNotificationIds.delete(event.id);
             throw error;

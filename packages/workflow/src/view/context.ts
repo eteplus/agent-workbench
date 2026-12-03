@@ -40,11 +40,41 @@ export function listTrustedRuleFiles(repo: string): string[] {
   });
 }
 
-export function buildEntryContextJson(taskDir: string, role: Role = 'main'): string {
+export function buildEntryContextJson(
+  taskDir: string,
+  role: Role = 'main',
+  mode: 'full' | 'delta' = 'full',
+): string {
   const task = loadTask(taskDir);
   const workingRoot = getTaskWorkingRoot(task);
   const currentTree = computeTreeHash(workingRoot, task.base);
   const derived = deriveWorkflowState(task, { currentTree });
+
+  if (mode === 'delta') {
+    const latestRun = task.runs.at(-1);
+    return JSON.stringify({
+      mode: 'delta',
+      task: task.id,
+      role,
+      tree: currentTree,
+      phase: derived.phase,
+      next: derived.nextHint,
+      writer: task.writer,
+      approvalsCount: task.approvals.length,
+      pendingDecisions: task.decisions
+        .filter((item) => item.status === 'proposed' || item.status === 'rejected')
+        .map((item) => item.id),
+      latestRun: latestRun
+        ? {
+            role: latestRun.role,
+            runId: latestRun.runId,
+            status: latestRun.status,
+            verdict: latestRun.verdict ?? null,
+            report: latestRun.reportPath,
+          }
+        : null,
+    });
+  }
 
   const instructions =
     role === 'main'

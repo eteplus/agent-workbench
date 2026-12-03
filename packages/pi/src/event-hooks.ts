@@ -92,6 +92,8 @@ export function registerEventHooks(runtime: ExtensionRuntime): void {
     runtime.config = undefined;
     runtime.queuedNotificationIds.clear();
     runtime.rulesDigest = null;
+    runtime.frozenRulesSection = null;
+    runtime.sentFullContext = false;
     runtime.warnedContextBudget = false;
     runtime.warnedContextTiers.clear();
     runtime.preDispatchToolCalls = 0;
@@ -173,6 +175,7 @@ export function registerEventHooks(runtime: ExtensionRuntime): void {
 
   runtime.pi.on('session_compact', () => {
     runtime.rulesDigest = null;
+    runtime.sentFullContext = false;
     runtime.warnedContextBudget = false;
     runtime.warnedContextTiers.clear();
   });
@@ -200,7 +203,7 @@ export function registerEventHooks(runtime: ExtensionRuntime): void {
       if (task.entry.deliveredAt && task.entry.cleanup?.complete) {
         runtime.operations.sealMainSession();
         writeUsageSnapshot(task.taskDir);
-        runtime.operations.leaveTask(context);
+        runtime.operations.leaveTask(context, { preservePromptPrefix: true });
       } else {
         runtime.operations.requestSync(context, 'agent_settled');
       }
@@ -258,11 +261,6 @@ export function registerEventHooks(runtime: ExtensionRuntime): void {
   });
 
   runtime.pi.on('before_agent_start', (event, rawContext) => {
-    if (!runtime.config) {
-      return undefined;
-    }
-    const context = rawContext as unknown as PiContext;
-    const roleTools = runtime.selectToolsForRole(runtime.config.role);
     const promptOptions = (
       event as {
         prompt?: string;
@@ -273,6 +271,18 @@ export function registerEventHooks(runtime: ExtensionRuntime): void {
         };
       }
     ).systemPromptOptions;
+    if (!runtime.config) {
+      if (
+        runtime.frozenRulesSection &&
+        promptOptions?.sections &&
+        !promptOptions.forceSystemPrompt
+      ) {
+        promptOptions.sections.agent_workbench_rules = runtime.frozenRulesSection;
+      }
+      return undefined;
+    }
+    const context = rawContext as unknown as PiContext;
+    const roleTools = runtime.selectToolsForRole(runtime.config.role);
 
     if (Array.isArray(promptOptions?.selectedTools)) {
       promptOptions.selectedTools = [
@@ -289,9 +299,10 @@ export function registerEventHooks(runtime: ExtensionRuntime): void {
 
     runtime.lastContext = context;
     const promptText = (event as { prompt?: string }).prompt ?? '';
-    runtime.reason = promptText.includes('[workflow-event:')
-      ? 'validated_child_event'
-      : 'user_prompt';
+    runtime.reason =
+      promptText.includes('[workflow-event:') || promptText.startsWith('子任务更新：')
+        ? 'validated_child_event'
+        : 'user_prompt';
 
     if (runtime.config.role !== 'main') {
       const run = runtime.getCurrentRun();
@@ -306,14 +317,24 @@ export function registerEventHooks(runtime: ExtensionRuntime): void {
     const rules = readCoreRuleBundle(task.repo);
     runtime.refreshUI(context);
 
-    const contextPayload = buildEntryContextJson(runtime.config.taskDir, runtime.config.role);
+    const contextMode = runtime.sentFullContext ? 'delta' : 'full';
+    const contextPayload = buildEntryContextJson(
+      runtime.config.taskDir,
+      runtime.config.role,
+      contextMode,
+    );
+    runtime.sentFullContext = true;
     if (promptOptions?.sections && !promptOptions.forceSystemPrompt) {
+      runtime.frozenRulesSection = rules;
       promptOptions.sections.agent_workbench_rules = rules;
       return {
         message: {
           customType: 'workflow-context',
           display: false,
-          content: `${contextPayload}\n核心规则已放在独立系统分段中，请按当前阶段推进。`,
+          content:
+            contextMode === 'delta'
+              ? contextPayload
+              : `${contextPayload}\n核心规则已放在独立系统分段中，请按当前阶段推进。`,
         },
       };
     }

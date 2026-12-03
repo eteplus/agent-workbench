@@ -13,6 +13,7 @@ export * from './domain/gates.ts';
 export * from './domain/implementation-evidence.ts';
 export * from './domain/paths.ts';
 export * from './domain/profile.ts';
+export * from './domain/task-goal.ts';
 export * from './domain/task-state-machine.ts';
 export * from './domain/tool-access-policy.ts';
 export * from './domain/verification-baseline.ts';

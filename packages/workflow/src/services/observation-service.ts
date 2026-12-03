@@ -192,12 +192,20 @@ export function recordAgentNotice(
 
 export function markNotificationsDelivered(taskDir: string, messageContent: unknown): void {
   const serialized = JSON.stringify(messageContent);
-  if (!serialized.includes('[workflow-event:')) {
+  const hasLegacyPrefix = serialized.includes('[workflow-event:');
+  const hasStructuredHeading = serialized.includes('子任务更新：');
+  if (!hasLegacyPrefix && !hasStructuredHeading) {
     return;
   }
   const pending = listPendingTaskEvents(taskDir);
   const matchedIds = pending
-    .filter((item) => serialized.includes(`[workflow-event:${item.id}]`))
+    .filter(
+      (item) =>
+        serialized.includes(`[workflow-event:${item.id}]`) ||
+        (hasStructuredHeading &&
+          serialized.includes(item.runId) &&
+          (!item.reportPath || serialized.includes(item.reportPath))),
+    )
     .map((item) => item.id);
   markTaskEventsDelivered(taskDir, matchedIds);
 }
@@ -232,6 +240,16 @@ export function collectTaskNotifications(
   sessionEntries: readonly SessionLogEntry[] = [],
   stats?: { hits: number; misses: number },
 ): NotificationRecord[] {
+  const deliveredEventIds = new Set(
+    sessionEntries
+      .filter(
+        (entry) =>
+          entry.type === 'custom' &&
+          entry.customType === 'workflow-event-delivered' &&
+          typeof entry.data?.eventId === 'string',
+      )
+      .map((entry) => entry.data!.eventId as string),
+  );
   const userHistory =
     sessionEntries.length > 0
       ? JSON.stringify(
@@ -242,9 +260,16 @@ export function collectTaskNotifications(
       : '';
   const { result } = updateTaskInTransaction(taskDir, (draft) => {
     const now = getCurrentTimestamp();
-    if (userHistory) {
+    if (deliveredEventIds.size > 0 || userHistory) {
       for (const event of draft.notifications) {
-        if (!event.deliveredAt && userHistory.includes(`[workflow-event:${event.id}]`)) {
+        if (
+          !event.deliveredAt &&
+          (deliveredEventIds.has(event.id) ||
+            userHistory.includes(`[workflow-event:${event.id}]`) ||
+            (userHistory.includes('子任务更新：') &&
+              userHistory.includes(event.runId) &&
+              (!event.reportPath || userHistory.includes(event.reportPath))))
+        ) {
           event.deliveredAt = now;
         }
       }

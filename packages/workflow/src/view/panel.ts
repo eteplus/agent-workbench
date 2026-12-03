@@ -10,6 +10,7 @@ import type {
 } from '#base/types';
 import { formatScopeDescription } from '#domain/paths';
 import { summarizeChecks } from '#domain/profile';
+import { formatTaskGoalPreview, formatTaskTitle } from '#domain/task-goal';
 import { resolveDeliveryPolicy, resolveVerificationBaseline } from '#domain/verification-baseline';
 import { deriveWorkflowState } from '#domain/workflow-state';
 import { loadTask } from '#store/sqlite-store';
@@ -50,11 +51,6 @@ const ACTION_LABELS: Record<WorkflowActionId, string> = {
   resolve_dispatch: '核对或解除派发状态',
   request_main_continue: '让主会话继续处理',
 };
-
-export function formatTaskTitle(goal: string, maxLength = 42): string {
-  const singleLine = goal.replace(/\s+/g, ' ').trim();
-  return singleLine.length > maxLength ? `${singleLine.slice(0, maxLength - 1)}…` : singleLine;
-}
 
 export type TaskPanelView = {
   phaseCode: WorkflowPhase;
@@ -173,7 +169,7 @@ export function renderTaskStatusReport(taskOrDir: TaskSnapshot | string): string
 
   return [
     `任务编号：${task.id}`,
-    `目标：${task.goal}`,
+    `目标：${formatTaskGoalPreview(task.goal, { maxLength: 300, maxLines: 6 })}`,
     `当前阶段：${panel.phase}（${derived.phase}）`,
     `下一步处理方：${panel.nextActor}`,
     `下一步说明：${derived.nextHint}`,

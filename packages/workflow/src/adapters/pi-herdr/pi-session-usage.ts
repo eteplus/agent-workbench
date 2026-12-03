@@ -12,6 +12,8 @@ import type { AssistantMessageLike } from './provider-request-observer.ts';
 
 export type SessionLogEntry = {
   type?: string;
+  customType?: string;
+  data?: Record<string, unknown>;
   id?: string;
   timestamp?: string;
   thinkingLevel?: string;

@@ -27,7 +27,8 @@ export function createSessionBinding(runtime: ExtensionRuntime) {
     });
   }
 
-  function leaveTask(context: PiContext): void {
+  function leaveTask(context: PiContext, options?: { preservePromptPrefix?: boolean }): void {
+    const preservePromptPrefix = options?.preservePromptPrefix === true;
     if (runtime.config) {
       leaveMainSession({
         taskDir: runtime.config.taskDir,
@@ -43,13 +44,17 @@ export function createSessionBinding(runtime: ExtensionRuntime) {
     runtime.observer = undefined;
     runtime.pendingModelRun = null;
     runtime.rulesDigest = null;
+    runtime.sentFullContext = false;
     runtime.warnedContextBudget = false;
     runtime.warnedContextTiers.clear();
     runtime.preDispatchToolCalls = 0;
     runtime.warnedExplorationTiers.clear();
     runtime.bindingInactive = true;
-    runtime.selectToolsForRole(null);
-    runtime.normalToolSnapshot = null;
+    if (!preservePromptPrefix) {
+      runtime.frozenRulesSection = null;
+      runtime.selectToolsForRole(null);
+      runtime.normalToolSnapshot = null;
+    }
     runtime.pi.appendEntry('workflow-binding', { inactive: true });
     runtime.clearUI(context);
   }
@@ -85,6 +90,7 @@ export function createSessionBinding(runtime: ExtensionRuntime) {
     runtime.phase = validated.config.phase ?? validated.config.role;
     runtime.attachmentError = null;
     runtime.bindingInactive = false;
+    runtime.frozenRulesSection = null;
 
     const sessionId = runtime.getSessionId(context);
     const observationsFile = resolve(

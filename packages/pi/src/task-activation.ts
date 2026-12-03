@@ -4,12 +4,14 @@ import {
   findProjectRoot,
   findWorkflowCommandConflicts,
   formatScopeDescription,
+  formatTaskGoalPreview,
   formatTaskTitle,
   isDispatchPending,
   isTerminalTask,
   listExistingChangesInScope,
   listProjectTasks,
   loadTask,
+  parseTaskGoal,
   readProjectProfileRaw,
   renderTaskStatusReport,
   validateProjectProfile,
@@ -19,7 +21,7 @@ import {
 import type { ExtensionRuntime, PiContext } from './extension-state.ts';
 
 export function registerTaskActivation(runtime: ExtensionRuntime): void {
-  function sendKickoffIfNeeded(context: PiContext): void {
+  function sendKickoffIfNeeded(context: PiContext, isResume: boolean): void {
     if (!runtime.config) {
       return;
     }
@@ -44,10 +46,11 @@ export function registerTaskActivation(runtime: ExtensionRuntime): void {
     if (alreadySent) {
       return;
     }
-    runtime.pi.sendUserMessage(
-      `继续当前任务：${formatTaskTitle(task.goal)}\n\n你是该任务的主会话，请先核对计划和状态。需要改代码时调用 workflow_dispatch 派给 implementer，不要自己直接改业务文件。`,
-      { deliverAs: 'followUp' },
-    );
+    const goalPreview = formatTaskGoalPreview(task.goal, { maxLength: 600, maxLines: 8 });
+    const kickoffMessage = isResume
+      ? `继续当前任务：${goalPreview}\n\n你是该任务的主会话，请先核对已有计划、当前阶段和最新执行结果，再决定下一步动作。需要修改代码时调用 workflow_dispatch 派给 implementer，不要自己直接修改业务文件。`
+      : `开始新任务：${goalPreview}\n\n你是该任务的主会话，请先核对项目规范、需求目标和验收标准，制定计划后再调用 workflow_dispatch 派给 implementer，不要自己直接修改业务文件。`;
+    runtime.pi.sendUserMessage(kickoffMessage, { deliverAs: 'followUp' });
     runtime.pi.appendEntry('workflow-start', {
       taskId: task.id,
       activationId,
@@ -119,7 +122,7 @@ export function registerTaskActivation(runtime: ExtensionRuntime): void {
             runtime.operations.leaveTask(context);
           } else {
             context.ui.notify(renderTaskStatusReport(runtime.config.taskDir), 'info');
-            sendKickoffIfNeeded(context);
+            sendKickoffIfNeeded(context, true);
             return;
           }
         }
@@ -129,46 +132,55 @@ export function registerTaskActivation(runtime: ExtensionRuntime): void {
         );
 
         let taskDir: string;
+        let isResume = false;
         if (existingTasks.length > 0) {
+          isResume = true;
+          const taskOptions = existingTasks.map((task) => ({
+            label: `${task.id}: ${formatTaskTitle(task.goal, 80)}`,
+            task,
+          }));
           const picked = await context.ui.select(
             '接续已有任务（沿用原状态，不复用过期批准）',
-            existingTasks.map((task) => `${task.id}: ${task.goal}`),
+            taskOptions.map((item) => item.label),
           );
-          const matched = existingTasks.find((task) => `${task.id}: ${task.goal}` === picked);
+          const matched = taskOptions.find((item) => item.label === picked)?.task;
           assertCondition(matched, 'workflow_selection_cancelled');
           taskDir = matched.taskDir;
         } else {
           assertCondition(targetGoal.length > 0, 'workflow_goal_required');
+          const normalizedGoal = parseTaskGoal(targetGoal);
           const profile = validateProjectProfile(await runtime.operations.ensureProfile(context));
           const existingChanges = listExistingChangesInScope(repo, profile.allowedPaths);
+          const delivery = profile.policy.delivery ?? {
+            action: 'local_only' as const,
+            requireUserApproval: true,
+          };
+          const checkNames = Object.keys(profile.checks);
+          const existingChangesText =
+            existingChanges.length > 0
+              ? `${existingChanges.length} 个文件（${existingChanges.slice(0, 5).join('、')}${existingChanges.length > 5 ? ' 等' : ''}）`
+              : '无';
+          const confirmBody = [
+            `目标：${formatTaskGoalPreview(normalizedGoal)}`,
+            `工作区模式：${profile.workspaceMode ?? 'shared'}`,
+            `允许修改范围：${formatScopeDescription(profile.allowedPaths)}`,
+            `范围内已有改动：${existingChangesText}`,
+            `固定检查：${checkNames.length > 0 ? checkNames.join('、') : '未配置（自动跳过）'}`,
+            `交付策略：${delivery.action}（${delivery.requireUserApproval ? '需用户批准' : '满足检查与审查要求后自动交付'}）`,
+            ...(profile.constraints.length > 0 ? [`约束：${profile.constraints.join('；')}`] : []),
+          ].join('\n');
           const confirmed = await context.ui.confirm(
             '确认本次任务目标与修改范围（不是代码批准）',
-            JSON.stringify(
-              {
-                goal: targetGoal,
-                workspaceMode: profile.workspaceMode ?? 'shared',
-                allowedPaths: profile.allowedPaths,
-                scopeDescription: formatScopeDescription(profile.allowedPaths),
-                existingChanges,
-                checks: profile.checks,
-                delivery: profile.policy.delivery ?? {
-                  action: 'local_only',
-                  requireUserApproval: true,
-                },
-                constraints: profile.constraints,
-              },
-              null,
-              2,
-            ),
+            confirmBody,
           );
           assertCondition(confirmed, 'user_declined');
           const created = createTask({
             repo,
-            goal: targetGoal,
+            goal: normalizedGoal,
             profile,
             evidence: {
               reference: `Pi 会话 ${runtime.getSessionId(context)} 通过 /workflow 确认目标与范围`,
-              quote: targetGoal,
+              quote: normalizedGoal,
               existingChanges,
             },
           });
@@ -185,7 +197,7 @@ export function registerTaskActivation(runtime: ExtensionRuntime): void {
           context,
           true,
         );
-        sendKickoffIfNeeded(context);
+        sendKickoffIfNeeded(context, isResume);
       } finally {
         runtime.activating = false;
       }

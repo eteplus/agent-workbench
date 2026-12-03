@@ -13,14 +13,22 @@ import workflowExtension, {
   extensionPath,
 } from '../packages/pi/src/index.ts';
 import {
+  createTask,
   installGlobalExtension,
+  listProjectTasks,
   loadTask,
   runDoctor,
+  saveProjectProfile,
   uninstallGlobalExtension,
   updateTaskInTransaction,
 } from '../packages/workflow/src/index.ts';
 import { checkDocs } from './check-docs.ts';
-import { bootstrapTask, createTempRepo } from './test-helpers.ts';
+import {
+  bootstrapTask,
+  createSessionFile,
+  createTempRepo,
+  createTestProfile,
+} from './test-helpers.ts';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -410,6 +418,197 @@ describe('Pi 扩展注册、CLI 子命令、全局安装与文档检查', () => 
       );
       assert.equal(loadTask(task.taskDir).id, task.id);
     } finally {
+      fixture.cleanup();
+    }
+  });
+
+  test('/workflow 支持多行与超长目标文案：菜单使用多行编辑器、确认框不撑爆 TUI、任务完整保存目标', async () => {
+    const fixture = createTempRepo();
+    const previousHerdrEnv = process.env.HERDR_ENV;
+    process.env.HERDR_ENV = '1';
+    try {
+      const profile = createTestProfile();
+      saveProjectProfile(fixture.repo, profile, null);
+      const mainSessionFile = createSessionFile(fixture.sessionsDir, 'main-long-goal');
+
+      const longGoal = Array.from(
+        { length: 45 },
+        (_, index) =>
+          `需求第 ${index + 1} 条：${'请保持模块职责清晰并补充完整验证步骤。'.repeat(5)}`,
+      ).join('\n');
+      assert.ok(longGoal.length > 4000);
+
+      const registeredCommands = new Map<
+        string,
+        { handler: (args: string, ctx: unknown) => Promise<void> }
+      >();
+      const fakePi = {
+        registerCommand: (
+          name: string,
+          def: { handler: (args: string, ctx: unknown) => Promise<void> },
+        ) => registeredCommands.set(name, def),
+        registerTool: () => undefined,
+        registerFlag: () => undefined,
+        on: () => undefined,
+        getActiveTools: () => ['read', 'bash'],
+        setActiveTools: () => undefined,
+        getCommands: () => [],
+        getThinkingLevel: () => 'medium',
+        appendEntry: () => undefined,
+        sendUserMessage: () => undefined,
+        sendMessage: () => undefined,
+      };
+      workflowExtension(fakePi as unknown as Parameters<typeof workflowExtension>[0]);
+
+      const workflowCommand = registeredCommands.get('workflow');
+      assert.ok(workflowCommand);
+
+      let editorCalls = 0;
+      let inputCalls = 0;
+      const confirmBodies: string[] = [];
+
+      function createFakeContext(
+        selectHandler: (title: string, options: string[]) => Promise<string | undefined>,
+      ) {
+        return {
+          cwd: fixture.repo,
+          hasUI: true,
+          isIdle: () => true,
+          hasPendingMessages: () => false,
+          waitForIdle: async () => undefined,
+          isProjectTrusted: () => true,
+          sessionManager: {
+            getSessionId: () => 'main-long-goal-session',
+            getSessionFile: () => mainSessionFile,
+            getBranch: () => [],
+            getEntries: () => [],
+            appendCustomEntry: () => undefined,
+          },
+          ui: {
+            notify: () => undefined,
+            select: async (title: string, options: string[]) => selectHandler(title, options),
+            input: async () => {
+              inputCalls += 1;
+              return longGoal;
+            },
+            editor: async () => {
+              editorCalls += 1;
+              return longGoal;
+            },
+            confirm: async (_title: string, body: string) => {
+              confirmBodies.push(body);
+              return true;
+            },
+            setWidget: () => undefined,
+            setStatus: () => undefined,
+          },
+        };
+      }
+
+      // 1. 通过 /workflow 菜单「开始新任务」输入超长多行目标
+      await workflowCommand.handler(
+        '',
+        createFakeContext(async (_title, options) => {
+          assert.ok(options.includes('开始新任务'));
+          return '开始新任务';
+        }),
+      );
+
+      assert.equal(editorCalls, 1);
+      assert.equal(inputCalls, 0);
+      assert.equal(confirmBodies.length, 1);
+      assert.ok(
+        confirmBodies[0].length < 1500,
+        `确认弹窗内容过长（${confirmBodies[0].length} 字符），在 TUI 中会看不完整`,
+      );
+      assert.match(confirmBodies[0], /共 \d+ 字符/);
+
+      const tasks = listProjectTasks(fixture.repo);
+      assert.equal(tasks.length, 1);
+      assert.equal(tasks[0].goal, longGoal);
+      assert.ok(readFileSync(resolve(tasks[0].taskDir, 'plan.md'), 'utf8').includes(longGoal));
+
+      // 2. 通过 /workflow <超长文案> 直接启动新任务，并验证超限报错为 goal_too_long 而非 goal_required
+      const secondWorkflowCommands = new Map<
+        string,
+        { handler: (args: string, ctx: unknown) => Promise<void> }
+      >();
+      workflowExtension({
+        ...fakePi,
+        registerCommand: (
+          name: string,
+          def: { handler: (args: string, ctx: unknown) => Promise<void> },
+        ) => secondWorkflowCommands.set(name, def),
+      } as unknown as Parameters<typeof workflowExtension>[0]);
+      const secondCommand = secondWorkflowCommands.get('workflow')!;
+
+      const secondLongGoal = `${longGoal}\n补充验收：第 2 个长任务。`;
+      await secondCommand.handler(
+        secondLongGoal,
+        createFakeContext(async () => undefined),
+      );
+      assert.equal(confirmBodies.length, 2);
+      assert.ok(confirmBodies[1].length < 1500);
+      assert.equal(listProjectTasks(fixture.repo).length, 2);
+
+      // 3. 「接续已有任务」列表选项应保持单行且有长度上限，不撑爆选择器
+      const thirdWorkflowCommands = new Map<
+        string,
+        { handler: (args: string, ctx: unknown) => Promise<void> }
+      >();
+      workflowExtension({
+        ...fakePi,
+        registerCommand: (
+          name: string,
+          def: { handler: (args: string, ctx: unknown) => Promise<void> },
+        ) => thirdWorkflowCommands.set(name, def),
+      } as unknown as Parameters<typeof workflowExtension>[0]);
+      const thirdCommand = thirdWorkflowCommands.get('workflow')!;
+
+      let selectStep = 0;
+      await thirdCommand.handler(
+        '',
+        createFakeContext(async (_title, options) => {
+          selectStep += 1;
+          if (selectStep === 1) {
+            return '接续已有任务';
+          }
+          for (const option of options) {
+            assert.equal(option.includes('\n'), false);
+            assert.ok(option.length <= 160);
+          }
+          return undefined;
+        }),
+      );
+      assert.equal(selectStep, 2);
+
+      // 4. 空目标仍报 goal_required；超出新上限时明确报 goal_too_long
+      assert.throws(
+        () =>
+          createTask({
+            repo: fixture.repo,
+            goal: '   ',
+            profile,
+            evidence: { reference: 'test', quote: '' },
+          }),
+        /goal_required/,
+      );
+      assert.throws(
+        () =>
+          createTask({
+            repo: fixture.repo,
+            goal: '长'.repeat(50_001),
+            profile,
+            evidence: { reference: 'test', quote: '' },
+          }),
+        /goal_too_long/,
+      );
+    } finally {
+      if (previousHerdrEnv === undefined) {
+        delete process.env.HERDR_ENV;
+      } else {
+        process.env.HERDR_ENV = previousHerdrEnv;
+      }
       fixture.cleanup();
     }
   });

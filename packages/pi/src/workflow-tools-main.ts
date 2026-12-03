@@ -307,10 +307,6 @@ export function registerMainTools(runtime: ExtensionRuntime): void {
           type: 'object',
           additionalProperties: false,
           properties: {
-            goal: {
-              type: 'string',
-              description: '任务目标（可选；省略或留空时自动填入当前任务目标）。',
-            },
             constraints: {
               type: 'array',
               items: { type: 'string' },

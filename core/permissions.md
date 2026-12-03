@@ -33,7 +33,7 @@
 
 ## 2. 工作区安全
 
-- 所有 Agent 仅在授权的 `Allowed Paths` 内写入，保持 `Excluded Paths` 与无关目录原样；严禁擅自将仓库内未授权或被忽略的目录 `mv` / `rm` 到 `/tmp` 等外部位置（发现环境残留干扰测试时交 Main 确认）。越界写入一经发现立即停止并报告 Main，查明影响前暂停 PASS。
+- 所有 Agent 仅在授权的 `Allowed Paths` 内写入，保持 `Excluded Paths` 与无关目录原样；严禁擅自将仓库内未授权或被忽略的目录 `mv` / `rm` 到 `/tmp` 等外部位置，也**不得在 `/tmp` 等外部目录解压仓库并创建或改写指向主仓库 `node_modules` 的符号链接**（对照基线代码一律只读使用 `git show <ref>:<path>`）。越界写入一经发现立即停止并报告 Main，查明影响前暂停 PASS。
 - **Git 安全**：未经用户明确授权或在项目 `policy.delivery` 配置并满足全部交付前检查条件之前，禁止执行 `git commit`、`git push`、切换分支或手动增删 worktree（`workspaceMode: 'worktree'` 下的任务 worktree 目录由程序统一创建和清理）。
 - **共享工作区保护**：禁止所有 Agent（含 Main 与子 Agent）使用 `git stash`、`git checkout --`、`git reset` 回退工作区文件；需要查看 Git 提交中的旧版源码时可使用 `git show <ref>:<path>`，但它不能替代任务初始快照；清理自身误写改用 `edit`/`write` 或向用户确认后处置。
 - **测试数据隔离**：验证和浏览器截图优先使用模拟接口响应、组件测试数据或自动销毁的临时测试库；未经明确授权不得修改既有业务数据库记录或调用真实高价付费外部接口。
@@ -56,7 +56,7 @@
 ### 本地开发权限边界
 
 - 本工作台面向本地个人开发环境，读文件、搜索与执行命令（`read`、`grep`、`find`、`ls`、`bash`、`codemode`）默认对所有角色开放，避免阻塞日常排查。
-- 扩展仅在调用 `write` / `edit` 时做轻量的角色分工拦截（主会话不直接改业务代码、实施角色只改允许范围、审查和调研只写本轮报告、禁止直接编辑 `state.db` / `task.json` / `evidence/`）。
+- 扩展仅在调用 `write` / `edit` 时做轻量的角色分工拦截：主会话不直接修改业务代码，在任务目录内仅允许编辑 `plan.md`、`decisions.md`、`overview.md` 和 `*-contract.md`（补充验收或返修记录统一写入 `plan.md`，不要新建其他任务文件）；实施角色只修改允许范围内的文件；审查和调研只写本轮报告；禁止直接编辑 `state.db` / `task.json` / `evidence/`。
 
 ## 5. 并行工作
 
